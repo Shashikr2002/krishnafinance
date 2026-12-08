@@ -13,7 +13,7 @@
 // GET/PUT /api/admin/settings     Google Sheet link;  POST /api/admin/settings/test
 // GET    /api/sheet-feed.csv?key= live CSV for Google Sheets =IMPORTDATA (only if SHEET_FEED_KEY is set)
 //
-// No payments, no fees, no identity numbers, bank details or documents.
+// Identity and bank numbers are kept only as the last 4 digits; documents are not uploaded yet.
 
 import { supabaseStore } from './store.js';
 import { demoLeads, demoOn } from './demo.js';
@@ -107,6 +107,69 @@ export function toLead(body, source = 'website') {
   details.message = clean(body.message, 500);
 
   return { type, name, phone, email, city, state, amount_range: amountRange, details, consent: source === 'website', source };
+}
+
+// Full application forms (multipart). Text is stored; ID and bank numbers only as the last 4 digits,
+// documents stay with the applicant until encrypted storage is added.
+const MAX_FORM = 200_000;
+const last4 = (v) => { const d = clean(v, 30).replace(/\s/g, ''); return d ? `XXXX${d.slice(-4)}` : ''; };
+
+async function readForm(request) {
+  if (!(request.headers.get('content-type') || '').includes('multipart/form-data')) throw new HttpError(415, 'अनुरोध सही नहीं है।');
+  if (Number(request.headers.get('content-length') || 0) > MAX_FORM) throw new HttpError(413, 'अनुरोध बहुत बड़ा है।');
+  try {
+    const fd = await request.formData();
+    const out = {};
+    for (const [k, v] of fd.entries()) if (typeof v === 'string') out[k] = v;
+    return out;
+  } catch {
+    throw new HttpError(400, 'अनुरोध सही नहीं है।');
+  }
+}
+
+const inr = (n) => (n ? `₹${Number(n).toLocaleString('en-IN')}` : '');
+const lines = (pairs) => pairs.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n').slice(0, 3000);
+
+export function toApplication(kind, f) {
+  const phone = clean(f.mobile, 20).replace(/[\s-]/g, '');
+  const name = clean(kind === 'job' ? f.name : f.full_name, 80);
+  const email = clean(f.email, 120);
+  if (name.length < 2) throw new HttpError(400, 'कृपया अपना पूरा नाम लिखें।');
+  if (!/^[6-9]\d{9}$/.test(phone)) throw new HttpError(400, 'कृपया 10 अंकों का सही मोबाइल नंबर लिखें।');
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'ईमेल सही नहीं है।');
+  const state = clean(f.state, 60);
+  if (kind === 'loan') {
+    const amount = Number(clean(f.loan_amount, 12));
+    if (!(amount >= 300000 && amount <= 5000000)) throw new HttpError(400, 'लोन राशि ₹3 लाख से ₹50 लाख के बीच होनी चाहिए।');
+    if (f.undertaking_accepted !== 'yes') throw new HttpError(400, 'कृपया स्व-घोषणा स्वीकार करें।');
+    const city = clean(f.city === '__other__' || !f.city ? f.city_other : f.city, 60);
+    const message = lines([
+      ['आवेदन क्रमांक', clean(f.application_id, 30)], ['UPI UTR', clean(f.upi_utr, 20)], ['आवेदन शुल्क', inr(clean(f.application_fee, 8))],
+      ['माता का नाम', clean(f.mother_name, 80)], ['पति/पत्नी', clean(f.spouse_name, 80)], ['जन्म तिथि', clean(f.dob, 12)], ['लिंग', clean(f.gender, 10)],
+      ['पैन', last4(f.pan_number)], ['खाताधारक', clean(f.account_holder, 80)], ['खाता संख्या', last4(f.account_number)], ['IFSC', clean(f.ifsc, 11)],
+      ['पता', [f.address_line1, f.address_line2, f.address_line3, f.address_line4].map((x) => clean(x, 120)).filter(Boolean).join(', ')], ['पिन कोड', clean(f.pincode, 6)],
+      ['गारंटर 1', `${clean(f.guarantor1_name, 80)} ${clean(f.guarantor1_mobile, 12)}`.trim()], ['गारंटर 2', `${clean(f.guarantor2_name, 80)} ${clean(f.guarantor2_mobile, 12)}`.trim()],
+      ['दस्तावेज़ (आवेदक के पास)', clean(f.documents, 400)], ['स्व-घोषणा', clean(f.undertaking_time, 30)],
+    ]);
+    return { type: 'loan', name, phone, email, city, state, amount_range: inr(amount), details: { purpose: clean(f.loan_purpose, 60), message }, consent: true, source: 'website' };
+  }
+  const city = clean(f.district === '__other__' || !f.district ? f.district_other : f.district, 60);
+  const message = lines([
+    ['आवेदन क्रमांक', clean(f.application_id, 30)], ['लिंग', clean(f.gender, 10)], ['WhatsApp', clean(f.whatsapp, 12)],
+    ['पता', clean(f.address, 300)], ['पिन कोड', clean(f.pincode, 6)], ['पैन', last4(f.pan_number)], ['आधार', last4(f.aadhaar_number)],
+    ['दस्तावेज़ (आवेदक के पास)', clean(f.documents, 400)],
+  ]);
+  const role = clean(f.job_profile, 60);
+  if (!role) throw new HttpError(400, 'कृपया पद चुनें।');
+  return { type: 'job', name, phone, email, city, state, amount_range: '', details: { role, message }, consent: true, source: 'website' };
+}
+
+export function toEnquiry(body) {
+  const name = clean(body.name, 80);
+  const phone = clean(body.phone, 20).replace(/[\s-]/g, '');
+  if (name.length < 2) throw new HttpError(400, 'कृपया अपना पूरा नाम लिखें।');
+  if (!/^[6-9]\d{9}$/.test(phone)) throw new HttpError(400, 'कृपया 10 अंकों का सही मोबाइल नंबर लिखें।');
+  return { type: 'loan', name, phone, email: '', city: '', state: '', amount_range: clean(body.amount_range, 40), details: { message: 'संपर्क का अनुरोध (वेबसाइट)' }, consent: true, source: 'website' };
 }
 
 // ---------- admin session (signed, HttpOnly cookie) ----------
@@ -210,6 +273,19 @@ export async function handle(request, env, store, ctx = {}) {
       const lead = await db().insert(fields);
       const job = syncLead(lead, env, db(), fetcher).catch((err) => console.error('sync', err.message));
       if (!ctx.waitUntil) await job; // local/tests: finish before answering
+      else later(job);
+      return json(200, { ok: true, ref: leadRef(lead) });
+    }
+
+    if ((path === '/api/loan' || path === '/api/job' || path === '/api/enquiry') && method === 'POST') {
+      limit(`lead:${ip}`, 8, 10 * 60_000);
+      const kind = path.slice(5);
+      const body = kind === 'enquiry' ? await readJson(request) : await readForm(request);
+      if (body.website) return json(200, { ok: true });
+      const fields = kind === 'enquiry' ? toEnquiry(body) : toApplication(kind, body);
+      const lead = await db().insert(fields);
+      const job = syncLead(lead, env, db(), fetcher).catch((err) => console.error('sync', err.message));
+      if (!ctx.waitUntil) await job;
       else later(job);
       return json(200, { ok: true, ref: leadRef(lead) });
     }
