@@ -43,8 +43,8 @@ isliye live business ke liye Pro behtar hai, ya kam se kam roz admin/form chalta
 ## Deploy steps (owner OK ke baad)
 1. Supabase: naya project, region Mumbai (`ap-south-1`), SQL Editor mein `supabase/schema.sql` chalayein.
    Settings > API se `SUPABASE_URL` aur `service_role` key lein.
-2. Vercel: Add New > Project > GitHub repo `krishnafinance` import. Framework: Other. Build command khali
-   (`vercel.json` output `public` set karta hai).
+2. Vercel: Add New > Project > GitHub repo `krishnafinance` import. Framework: Other. Build/Output settings mat badlein
+   (`vercel.json` khud `node scripts/build.mjs` chalata hai, output `dist`).
 3. Environment Variables: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSWORD`, `SESSION_SECRET`,
    aur demo chahiye to `ADMIN_DEMO=true`. Baaki `.env.example` mein.
 4. Deploy, phir `https://<project>.vercel.app/admin/` par login aur ek test lead.

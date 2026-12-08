@@ -1,4 +1,4 @@
-// Shri Krishna Financial Service – menu, EMI calculator, lead forms, small animations.
+// Shri Krishna Financial Service – menu, scroll animations, EMI calculator, multi-step lead forms.
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const inr = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
@@ -27,11 +27,16 @@ menu?.addEventListener('click', (e) => e.target.closest('a') && setMenu(false));
 addEventListener('keydown', (e) => e.key === 'Escape' && menu?.classList.contains('open') && (setMenu(false), burger.focus()));
 
 const up = $('.fab.up');
+const prog = $('#prog');
+let ticking = false;
 const onScroll = () => {
+  ticking = false;
   header?.classList.toggle('scrolled', scrollY > 8);
   if (up) up.hidden = scrollY < 600;
+  const max = document.documentElement.scrollHeight - innerHeight;
+  if (prog) prog.style.transform = 'scaleX(' + (max > 0 ? Math.min(1, scrollY / max) : 0) + ')';
 };
-addEventListener('scroll', onScroll, { passive: true });
+addEventListener('scroll', () => ticking || ((ticking = true), requestAnimationFrame(onScroll)), { passive: true });
 onScroll();
 up?.addEventListener('click', () => scrollTo({ top: 0, behavior: motionOK ? 'smooth' : 'auto' }));
 
@@ -63,12 +68,9 @@ if ('IntersectionObserver' in window) {
     },
     { rootMargin: '0px 0px -8% 0px' },
   );
-  $$('.reveal').forEach((el, i) => {
-    el.style.transitionDelay = `${(i % 4) * 70}ms`;
-    show.observe(el);
-  });
+  $$('[data-a], [data-line]').forEach((el) => show.observe(el));
 } else {
-  $$('.reveal').forEach((el) => el.classList.add('in'));
+  $$('[data-a], [data-line]').forEach((el) => el.classList.add('in'));
 }
 
 // ---------- EMI calculator ----------
@@ -114,7 +116,7 @@ $$('[data-purpose]').forEach((a) =>
 );
 // Focus the first field after jumping to the form, without scrolling twice.
 $$('a[href="#apply"]').forEach((a) =>
-  a.addEventListener('click', () => setTimeout(() => loanForm.elements.name.focus({ preventScroll: true }), motionOK ? 500 : 0)),
+  a.addEventListener('click', () => setTimeout(() => $('.stp.on', loanForm)?.querySelector('input, select')?.focus({ preventScroll: true }), motionOK ? 500 : 0)),
 );
 
 // ---------- optional Cloudflare Turnstile ----------
@@ -150,26 +152,83 @@ const WHY = {
   email: 'ईमेल सही नहीं है।',
 };
 
+// Multi-step forms: one step at a time, each step checked before the next.
 for (const form of $$('.lead-form')) {
   const message = $('.msg', form);
+  const steps = $$('.stp', form).filter((f) => f.parentElement === form);
+  const dots = $$('.wz li', form);
+  const bar = $('.wz b', form);
+  const next = $('.next', form);
+  const back = $('.back-btn', form);
   const button = $('button[type="submit"]', form);
-  const label = button.textContent;
+  const label = button.innerHTML;
+  let at = 0;
   const say = (text, kind) => {
     message.className = `msg ${kind}`;
     message.textContent = text;
   };
+  const fieldsOf = (root) =>
+    [...root.querySelectorAll('input, select, textarea')].filter((el) => el.name && el.name !== 'website' && !el.name.startsWith('cf-'));
+  function check(root) {
+    const fields = fieldsOf(root);
+    const bad = fields.filter(invalid);
+    fields.forEach((el) => (el.type === 'radio' ? null : el.setAttribute('aria-invalid', String(bad.includes(el)))));
+    $('.chips', root)?.classList.toggle('bad', bad.some((el) => el.type === 'radio'));
+    return bad;
+  }
+  function go(n, focus = true) {
+    const backwards = n < at;
+    at = n;
+    steps.forEach((s, i) => {
+      s.classList.toggle('on', i === n);
+      s.classList.toggle('back', i === n && backwards);
+    });
+    dots.forEach((d, i) => {
+      d.classList.toggle('on', i === n);
+      d.classList.toggle('dn', i < n);
+    });
+    if (bar) bar.style.width = `calc((100% - 44px) * ${n / Math.max(1, steps.length - 1)})`;
+    back.hidden = n === 0;
+    next.hidden = n === steps.length - 1;
+    button.hidden = n !== steps.length - 1;
+    if (focus) fieldsOf(steps[n])[0]?.focus({ preventScroll: true });
+  }
+  form.goStep = go;
+  if (steps.length > 1) go(0, false);
 
+  next.addEventListener('click', () => {
+    const bad = check(steps[at]);
+    if (bad.length) {
+      say(WHY[bad[0].name] || 'कृपया लाल निशान वाले खाने भरें।', 'bad');
+      bad[0].focus();
+      return;
+    }
+    say('', '');
+    go(at + 1);
+  });
+  back.addEventListener('click', () => {
+    say('', '');
+    go(at - 1);
+  });
+  // Enter in a text field moves to the next step instead of sending the form early.
+  form.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && at < steps.length - 1) {
+      e.preventDefault();
+      next.click();
+    }
+  });
   form.addEventListener('input', (e) => {
     e.target.removeAttribute('aria-invalid');
     if (e.target.type === 'radio') $('.chips', form)?.classList.remove('bad');
+    if (message.classList.contains('bad')) say('', '');
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const fields = [...form.elements].filter((el) => el.name && el.name !== 'website' && !el.name.startsWith('cf-'));
-    const bad = fields.filter(invalid);
-    fields.forEach((el) => (el.type === 'radio' ? null : el.setAttribute('aria-invalid', String(bad.includes(el)))));
-    $('.chips', form)?.classList.toggle('bad', bad.some((el) => el.type === 'radio'));
+    if (at < steps.length - 1) return next.click();
+    const bad = check(form);
     if (bad.length) {
+      const where = steps.findIndex((s) => s.contains(bad[0]));
+      if (where > -1 && where !== at) go(where, false);
       say(WHY[bad[0].name] || 'कृपया लाल निशान वाले खाने भरें।', 'bad');
       bad[0].focus();
       return;
@@ -188,6 +247,8 @@ for (const form of $$('.lead-form')) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.msg || '');
       form.reset();
+      go(0, false);
+      form.classList.add('done');
       const name = body.name.split(' ')[0];
       message.className = 'msg ok';
       message.replaceChildren();
@@ -203,13 +264,23 @@ for (const form of $$('.lead-form')) {
       wa.target = '_blank';
       wa.rel = 'noopener';
       wa.textContent = 'WhatsApp पर भी बताएँ';
-      message.append(title, text, wa);
+      const again = document.createElement('button');
+      again.type = 'button';
+      again.className = 'again';
+      again.textContent = 'दूसरी जानकारी भेजें';
+      again.addEventListener('click', () => {
+        form.classList.remove('done');
+        say('', '');
+        go(0);
+      });
+      message.append(title, text, wa, again);
+      message.scrollIntoView({ block: 'center', behavior: motionOK ? 'smooth' : 'auto' });
       window.turnstile?.reset?.();
     } catch (err) {
       say(err.message || 'अनुरोध नहीं भेजा जा सका। कृपया 94573 41290 पर कॉल करें।', 'bad');
     } finally {
       button.disabled = false;
-      button.textContent = label;
+      button.innerHTML = label;
     }
   });
 }
