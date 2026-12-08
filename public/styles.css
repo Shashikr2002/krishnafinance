@@ -80,7 +80,7 @@ nav#menu a:hover::after,nav#menu a.on::after{transform:scaleX(1)}
 .tel i{width:40px;height:40px;border-radius:50%;background:var(--tint);display:grid;place-items:center;color:var(--blue);font-style:normal}
 .tel i svg{width:19px;height:19px}
 .tel small{display:block;font-size:.74rem;font-family:var(--body)}
-.top .call{min-height:46px;padding:10px 18px;font-size:.95rem}
+.top .call{min-height:46px;padding:10px 18px;font-size:.95rem;white-space:nowrap}
 .burger{display:none;width:46px;height:46px;border:1px solid var(--line);background:#fff;cursor:pointer;border-radius:10px}
 .burger i{display:block;width:20px;height:2px;background:var(--blue-d);margin:4px auto;transition:transform .25s,opacity .25s}
 .burger[aria-expanded=true] i:nth-child(1){transform:translateY(6px) rotate(45deg)}
@@ -456,8 +456,29 @@ footer .todo{background:rgba(255,241,207,.12);color:#ffe2a8;border-color:#c99400
   .mbar a svg{width:20px;height:20px}
   .mbar .go{background:var(--orange);border-color:var(--orange);color:var(--blue-dd)}
   .fab.wa{bottom:calc(80px + env(safe-area-inset-bottom));width:50px;height:50px}
-  .fab.up{bottom:calc(140px + env(safe-area-inset-bottom));width:46px;height:46px}
+  .fab.up{right:auto;left:14px;bottom:calc(80px + env(safe-area-inset-bottom));width:44px;height:44px}
+  .steps{gap:14px}
+  .steps li{text-align:left;padding:18px 18px 18px 84px;min-height:92px}
+  .steps li::before{left:18px;top:18px;transform:none;width:48px;height:48px;box-shadow:none}
   footer{padding-bottom:110px}
+}
+@media (max-width:380px){
+  .wrap{padding:0 16px}
+  .bar{gap:8px}
+  .brand img{height:44px}
+  .top .call{padding:8px 11px;font-size:.84rem;min-height:42px}
+  .burger{width:42px;height:42px}
+  .top .call,.chips span,.sg b{white-space:nowrap}
+  .chips span{font-size:.9rem;padding:6px 4px}
+  .sg b{font-size:1rem}
+  .sg>div{padding:14px 10px}
+  .lead-form{padding:24px 14px}
+  .wz li{font-size:.72rem}
+  .eqa,.calc-in,.calc-out,.cta-box{padding-left:16px;padding-right:16px}
+  .mbar a{font-size:.92rem}
+  h1{font-size:1.95rem}
+  .contact-lines a{font-size:.9rem;padding:12px}
+  .contact-lines .ib{width:38px;height:38px}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}

@@ -279,8 +279,8 @@ $('#demologin').onclick = async () => {
   const err = $('#login .err');
   err.textContent = '';
   try {
-    await api('/demo', 'POST', {});
-    await load();
+    sessionStorage.removeItem('skfs-out');
+    await openDemo();
   } catch (error) {
     err.textContent = error.message;
   }
@@ -305,8 +305,15 @@ $('#login').onsubmit = async (e) => {
 
 $('#logout').onclick = async () => {
   await api('/logout', 'POST', {}).catch(() => {});
+  sessionStorage.setItem('skfs-out', '1'); // after logout, show the login page instead of reopening the demo
   showLogin();
 };
+
+// Demo mode (ADMIN_DEMO=true): the panel opens straight away with sample data, no password.
+async function openDemo() {
+  await api('/demo', 'POST', {});
+  return load();
+}
 
 document.querySelectorAll('[data-view]').forEach((button) => {
   button.onclick = () => {
@@ -376,7 +383,9 @@ setInterval(() => !$('#app').hidden && view !== 'settings' && !document.querySel
 api('/me')
   .then((r) => {
     me = r;
-    return r.signed ? load() : showLogin();
+    if (r.signed) return load();
+    if (r.demo_login && !sessionStorage.getItem('skfs-out')) return openDemo();
+    return showLogin();
   })
   .catch((e) => {
     showLogin();
