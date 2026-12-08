@@ -12,7 +12,11 @@ const store = {
   insert: async (l) => { const r = { id: randomUUID(), status: 'new', notes: '', ...l }; rows.push(r); return r; },
   update: async (id, p) => { const r = rows.find((x) => x.id === id); return r ? Object.assign(r, p) : null; },
   remove: async (id) => { const i = rows.findIndex((x) => x.id === id); if (i >= 0) rows.splice(i, 1); },
+  listUsers: async () => users,
+  insertUser: async (u) => { const r = { id: randomUUID(), ...u, created_at: new Date().toISOString() }; users.push(r); return r; },
+  updateUser: async (id, p) => { const r = users.find((x) => x.id === id); return r ? Object.assign(r, p) : null; },
 };
+const users = [];
 const env = { ADMIN_PASSWORD: randomBytes(12).toString('hex'), SESSION_SECRET: randomBytes(32).toString('hex') };
 
 let ip = 0;
@@ -272,7 +276,71 @@ console.log('All API tests passed.');
   for (let i = 0; i < 7; i += 1) {
     codes.push((await call('/api/admin/login', 'POST', { password: 'wrong-password' }, { 'x-real-ip': '203.0.113.9' }, vEnv)).status);
   }
-  assert.ok(codes.slice(0, 5).every((c) => c === 401), codes.join());
-  assert.equal(codes[6], 429, `spoofed IP must not reset the login limit: ${codes.join()}`);
+  assert.ok(codes.slice(0, 4).every((c) => c === 401), codes.join());
+  assert.ok(codes.slice(4).every((c) => c === 429), `5 wrong passwords lock the user, whatever the IP: ${codes.join()}`);
   console.log('Rate-limit IP check passed.');
+}
+
+// Team users: one-time password, forced change, roles, switch-off, lockout, idle logout, office IP.
+{
+  const uEnv = { ...env, ADMIN_USERNAME: 'boss' };
+  const ck = (res) => ({ cookie: res.cookie.split(';')[0] });
+  const owner = ck(await call('/api/admin/login', 'POST', { username: 'boss', password: env.ADMIN_PASSWORD }, {}, uEnv));
+  let res = await call('/api/admin/users', 'POST', { username: 'pooja', name: 'Pooja', role: 'staff' }, owner, uEnv);
+  assert.equal(res.status, 200);
+  const temp = res.body.temp_password;
+  assert.match(temp, /^[A-Za-z0-9]{12}$/);
+  assert.ok(!JSON.stringify(users).includes(temp), 'password is stored only as a hash');
+  assert.equal((await call('/api/admin/users', 'POST', { username: 'pooja', name: 'Again' }, owner, uEnv)).status, 400, 'no duplicate');
+  assert.equal((await call('/api/admin/users', 'POST', { username: 'boss', name: 'Clash' }, owner, uEnv)).status, 400, 'owner name taken');
+
+  // first login must change the password before anything else
+  let staff = ck(await call('/api/admin/login', 'POST', { username: 'pooja', password: temp }, {}, uEnv));
+  assert.equal((await call('/api/admin/leads', 'GET', null, staff, uEnv)).status, 403);
+  assert.equal((await call('/api/admin/password', 'POST', { current: temp, password: 'short1' }, staff, uEnv)).status, 400);
+  res = await call('/api/admin/password', 'POST', { current: temp, password: 'NayaPass2026' }, staff, uEnv);
+  assert.equal(res.status, 200);
+  assert.equal((await call('/api/admin/leads', 'GET', null, staff, uEnv)).status, 401, 'old session ends after the change');
+  staff = ck(res);
+  assert.equal((await call('/api/admin/leads', 'GET', null, staff, uEnv)).status, 200);
+
+  // staff limits
+  const someId = rows[0].id;
+  assert.equal((await call(`/api/admin/leads/${someId}`, 'DELETE', null, staff, uEnv)).status, 403);
+  assert.equal((await call('/api/admin/users', 'GET', null, staff, uEnv)).status, 403);
+  assert.equal((await call('/api/admin/settings', 'GET', null, staff, uEnv)).status, 403);
+  assert.equal((await call(`/api/admin/leads/${someId}`, 'PATCH', { notes: 'staff note' }, staff, uEnv)).status, 200);
+
+  // job steps only on job leads
+  const jobLead = rows.find((l) => l.type === 'job');
+  const loanLead = rows.find((l) => l.type === 'loan');
+  assert.equal((await call(`/api/admin/leads/${jobLead.id}`, 'PATCH', { status: 'interview' }, staff, uEnv)).status, 200);
+  assert.equal((await call(`/api/admin/leads/${loanLead.id}`, 'PATCH', { status: 'interview' }, staff, uEnv)).status, 400);
+  assert.equal((await call(`/api/admin/leads/${jobLead.id}`, 'PATCH', { status: 'converted' }, staff, uEnv)).status, 400);
+
+  // switch off ends the session; reset gives a new one-time password
+  const pid = users.find((u) => u.username === 'pooja').id;
+  assert.equal((await call(`/api/admin/users/${pid}`, 'PATCH', { active: false }, owner, uEnv)).status, 200);
+  assert.equal((await call('/api/admin/leads', 'GET', null, staff, uEnv)).status, 401);
+  assert.equal((await call('/api/admin/login', 'POST', { username: 'pooja', password: 'NayaPass2026' }, {}, uEnv)).status, 401);
+  res = await call(`/api/admin/users/${pid}`, 'PATCH', { active: true, reset: true }, owner, uEnv);
+  assert.ok(res.body.temp_password);
+  assert.equal((await call('/api/admin/login', 'POST', { username: 'pooja', password: res.body.temp_password }, {}, uEnv)).body.user.must_change, true);
+
+  // lockout after 5 wrong passwords, even with the right one afterwards
+  for (let i = 0; i < 5; i += 1) await call('/api/admin/login', 'POST', { username: 'pooja', password: 'galat-password1' }, {}, uEnv);
+  assert.equal((await call('/api/admin/login', 'POST', { username: 'pooja', password: res.body.temp_password }, {}, uEnv)).status, 429);
+
+  // idle timeout: the cookie lives ADMIN_IDLE_MINUTES; background refresh does not renew it
+  const idleEnv = { ...uEnv, ADMIN_IDLE_MINUTES: '10' };
+  const lg = await call('/api/admin/login', 'POST', { username: 'boss', password: env.ADMIN_PASSWORD }, {}, idleEnv);
+  assert.match(lg.cookie, /Max-Age=600/);
+  assert.equal((await call('/api/admin/leads', 'GET', null, { ...ck(lg), 'x-background': '1' }, idleEnv)).cookie, null);
+  assert.match((await call('/api/admin/leads', 'GET', null, ck(lg), idleEnv)).cookie, /Max-Age=600/);
+
+  // office IP only
+  const ipEnv = { ...uEnv, ADMIN_ALLOWED_IPS: '198.51.100.7' };
+  assert.equal((await call('/api/admin/me', 'GET', null, owner, ipEnv)).status, 403);
+  assert.equal((await call('/api/admin/me', 'GET', null, { ...owner, 'cf-connecting-ip': '198.51.100.7' }, ipEnv)).status, 200);
+  console.log('Team users, roles, lockout, idle and IP checks passed.');
 }

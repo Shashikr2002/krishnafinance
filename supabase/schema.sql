@@ -41,3 +41,25 @@ revoke all on public.settings from anon, authenticated;
 -- No public policies: only the server (service role key) can read or write.
 alter table public.leads enable row level security;
 revoke all on public.leads from anon, authenticated;
+
+-- Job applications have their own steps (shortlist, interview, selected).
+alter table public.leads drop constraint if exists leads_status_check;
+alter table public.leads add constraint leads_status_check
+  check (status in ('new', 'contacted', 'in_progress', 'converted', 'rejected', 'shortlisted', 'interview', 'selected'));
+
+-- Admin panel team members (the owner logs in with ADMIN_USERNAME / ADMIN_PASSWORD from the server settings).
+create table if not exists public.admin_users (
+  id uuid primary key default gen_random_uuid(),
+  username text not null unique,
+  name text not null default '',
+  role text not null default 'staff' check (role in ('admin', 'staff')),
+  pass_hash text not null,                 -- PBKDF2-SHA256, never the password itself
+  must_change boolean not null default true,
+  active boolean not null default true,
+  ver integer not null default 1,          -- raised on password reset / switch-off: ends open sessions
+  last_login timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.admin_users enable row level security;
+revoke all on public.admin_users from anon, authenticated;

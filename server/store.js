@@ -47,6 +47,17 @@ export function supabaseStore(env) {
     async remove(id) {
       await call(`?id=eq.${id}`, { method: 'DELETE' });
     },
+    // Team members of the admin panel (admin_users table).
+    async listUsers() {
+      return call('?select=*&order=created_at', {}, 'admin_users');
+    },
+    async insertUser(user) {
+      return (await call('', { method: 'POST', body: JSON.stringify(user) }, 'admin_users'))[0];
+    },
+    async updateUser(id, patch) {
+      const body = JSON.stringify({ ...patch, updated_at: new Date().toISOString() });
+      return (await call(`?id=eq.${id}`, { method: 'PATCH', body }, 'admin_users'))[0] || null;
+    },
     // Small key/value settings (for example the Google Sheet link).
     async getSettings() {
       const rows = await call('?select=key,value', {}, 'settings');

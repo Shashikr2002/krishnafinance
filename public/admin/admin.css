@@ -110,3 +110,22 @@ dd{overflow-wrap:anywhere}
   .grow{display:none}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.chip.shortlisted{background:#e0f2fe;color:#075985}
+.chip.interview{background:#fff1cc;color:#7a5200}
+.chip.selected{background:#d9f3e6;color:#0d6b45}
+.chip.staff{background:#eef2f7;color:#334155}.chip.admin{background:#dbeafe;color:#17498f}.chip.off{background:#fbe0de;color:#8f1d17}.chip.owner{background:#fde7c7;color:#7a3f00}
+.who{margin:14px 0 6px;padding:12px;border-radius:12px;background:rgba(255,255,255,.08);display:grid;gap:2px;font-size:.9rem}
+.who b{color:#fff}.who span{opacity:.75;font-size:.82rem}
+.linkbtn{background:none!important;border:0;padding:0!important;color:#ffcf99!important;text-decoration:underline;cursor:pointer;justify-self:start;font-size:.82rem}
+.userform{display:grid;grid-template-columns:1fr 1fr 160px auto;gap:12px;align-items:end}
+.userform label{display:grid;gap:4px;font-weight:600;font-size:.9rem}
+@media(max-width:800px){.userform{grid-template-columns:1fr}}
+.tempbox{margin-top:16px;padding:14px 16px;border-radius:12px;background:#fff7ec;border:1px solid #f3cf9f}
+.tempbox code{font-size:1.15rem;letter-spacing:.06em}
+.rowacts{display:flex;flex-wrap:wrap;gap:6px}
+.rowacts select,.rowacts button{font-size:.82rem;padding:5px 9px}
+#pwform label{display:grid;gap:4px;margin-top:10px;font-weight:600}
+aside .who{margin-top:auto}
+aside .who+.out{margin-top:6px}
+@media(max-width:820px){aside .who{margin:0;display:flex;align-items:center;gap:8px;padding:6px 10px;white-space:nowrap}aside .who span{display:none}}

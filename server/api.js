@@ -21,6 +21,7 @@ import { enabled, leadRef, runIntegrations, sheetLink, sheetRow } from './integr
 import { SHEET_HEADERS, SHEET_KEYS, checkSheet, serviceAccount, sheetId } from './google-sheets.js';
 
 export const STATUSES = ['new', 'contacted', 'in_progress', 'converted', 'rejected'];
+export const JOB_STATUSES = ['new', 'shortlisted', 'interview', 'selected', 'rejected'];
 export const PURPOSES = ['व्यापार', 'घर निर्माण / मरम्मत', 'शिक्षा', 'चिकित्सा', 'शादी', 'अन्य'];
 export const AMOUNTS = ['₹3 – 5 लाख', '₹5 – 10 लाख', '₹10 – 25 लाख', '₹25 – 50 लाख', 'अभी तय नहीं'];
 export const STATES = [
@@ -207,18 +208,98 @@ const cookie = (request, value, maxAge) => {
 
 const adminReady = (env) => (env.ADMIN_PASSWORD || '').length >= 10 && (env.SESSION_SECRET || '').length >= 32;
 
-// Returns 'admin' (password login) or 'demo' (one-click demo, sample data only).
-async function requireAdmin(request, env) {
-  const match = /(?:^|;\s*)skfs_session=(d?)(\d+)\.([\w-]+)/.exec(request.headers.get('cookie') || '');
-  const fresh = match && Number(match[2]) >= Date.now() / 1000;
-  if (fresh && match[1] === 'd') {
-    if (demoOn(env) && (await same(match[3], await sign(`demo:${match[2]}`, env.SESSION_SECRET)))) return 'demo';
-  } else if (fresh && adminReady(env)) {
-    if (await same(match[3], await sign(match[2], authConfig(env).key))) return 'admin';
+// ---------- team users, roles, lockout, idle logout ----------
+// The owner signs in with ADMIN_USERNAME (default "admin") + ADMIN_PASSWORD from the server settings.
+// Team members are rows in admin_users (role admin or staff), made from the panel with a one-time password.
+const LOCK_TRIES = 5;
+const LOCK_MS = 15 * 60_000;
+const locks = new Map(); // used only when no database is set up yet
+const MAX_SESSION = 12 * 60 * 60; // even an active session ends after 12 hours
+const idleSeconds = (env) => Math.max(5, Number(env.ADMIN_IDLE_MINUTES) || 30) * 60;
+const ownerName = (env) => clean(env.ADMIN_USERNAME || 'admin', 40).toLowerCase();
+const forbidden = (msg = 'यह काम सिर्फ़ एडमिन कर सकता है।') => new HttpError(403, msg);
+
+async function ownerUser(env) {
+  // Changing ADMIN_PASSWORD changes this version, which ends the owner's old sessions.
+  const ver = b64url(await crypto.subtle.digest('SHA-256', encoder.encode(`owner:${env.ADMIN_PASSWORD}`))).replace(/[^\w]/g, '').slice(0, 12);
+  return { id: 'owner', username: ownerName(env), name: 'मालिक (Owner)', role: 'admin', active: true, must_change: false, ver, owner: true };
+}
+
+const publicUser = (u) => ({
+  id: u.id, username: u.username, name: u.name || '', role: u.role, active: u.active !== false,
+  must_change: Boolean(u.must_change), owner: Boolean(u.owner), last_login: u.last_login || null, created_at: u.created_at || null,
+});
+
+const ITER = 120_000;
+async function hashPassword(password, saltText) {
+  const salt = saltText ? Uint8Array.from(atob(saltText), (c) => c.charCodeAt(0)) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITER }, key, 256);
+  return `pbkdf2$${ITER}$${btoa(String.fromCharCode(...salt))}$${b64url(bits)}`;
+}
+async function checkPassword(password, stored) {
+  const salt = String(stored || '').split('$')[2];
+  if (!salt) {
+    await hashPassword(password); // same time as a real check
+    return false;
+  }
+  return same(await hashPassword(password, salt), stored);
+}
+function tempPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const pw = [...bytes].map((b) => abc[b % abc.length]).join('');
+  return /\d/.test(pw) && /[a-z]/i.test(pw) ? pw : `${pw.slice(0, 10)}k7`;
+}
+function passwordProblem(password, username) {
+  if (password.length < 10) return 'पासवर्ड कम से कम 10 अक्षर का हो।';
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return 'पासवर्ड में अक्षर और अंक दोनों हों।';
+  if (username && password.toLowerCase().includes(username.toLowerCase())) return 'पासवर्ड में यूज़रनेम न रखें।';
+  return '';
+}
+
+async function findUser(uid, env, db) {
+  if (uid === 'owner') return adminReady(env) ? ownerUser(env) : null;
+  return (await db().listUsers()).find((u) => u.id === uid) || null;
+}
+
+async function issueSession(request, env, user, iat) {
+  const now = Math.floor(Date.now() / 1000);
+  const exp = Math.min(now + idleSeconds(env), iat + MAX_SESSION);
+  const payload = `${user.id}~${user.ver}~${iat}~${exp}`;
+  return cookie(request, `a${payload}.${await sign(payload, env.SESSION_SECRET)}`, exp - now);
+}
+
+// Who is signed in. Every request made by a person moves the idle timer; background refreshes do not.
+async function session(request, env, db, state) {
+  const raw = /(?:^|;\s*)skfs_session=([^;]+)/.exec(request.headers.get('cookie') || '')?.[1] || '';
+  const now = Math.floor(Date.now() / 1000);
+  const demo = /^d(\d+)\.([\w-]+)$/.exec(raw);
+  if (demo && Number(demo[1]) >= now && demoOn(env) && (await same(demo[2], await sign(`demo:${demo[1]}`, env.SESSION_SECRET)))) {
+    return { role: 'demo', demo: true, user: { id: 'demo', username: 'demo', name: 'डेमो', role: 'admin', active: true } };
+  }
+  const m = /^a([\w-]+)~(\w+)~(\d+)~(\d+)\.([\w-]+)$/.exec(raw);
+  if (m && adminReady(env)) {
+    const [, uid, ver, iat, exp] = m;
+    const fresh = Number(exp) >= now && now - Number(iat) <= MAX_SESSION;
+    if (fresh && (await same(m[5], await sign(`${uid}~${ver}~${iat}~${exp}`, env.SESSION_SECRET)))) {
+      const user = await findUser(uid, env, db);
+      if (user && user.active !== false && String(user.ver) === ver) {
+        if (request.headers.get('x-background') !== '1') state.cookie = await issueSession(request, env, user, Number(iat));
+        return { role: user.role, user };
+      }
+    }
   }
   if (!adminReady(env) && !demoOn(env)) authConfig(env); // 503: login not set up
   throw new HttpError(401, 'कृपया लॉगिन करें।');
 }
+
+const SAMPLE_USERS = [
+  { id: 'owner', username: 'admin', name: 'मालिक (Owner)', role: 'admin', active: true, owner: true },
+  { id: 'demo-1', username: 'ravi', name: 'रवि (टीम लीडर)', role: 'admin', active: true },
+  { id: 'demo-2', username: 'pooja', name: 'पूजा (टेली सेल्स)', role: 'staff', active: true },
+  { id: 'demo-3', username: 'amit', name: 'अमित', role: 'staff', active: false },
+];
 
 const DEMO_SECONDS = 2 * 60 * 60;
 const demoOnly = () => new HttpError(403, 'डेमो मोड में बदलाव सेव नहीं होते। असली पैनल के लिए पासवर्ड से लॉगिन करें।');
@@ -254,6 +335,13 @@ function clientIp(request, env) {
 
 // ctx.waitUntil keeps background work alive after the reply (Vercel waitUntil); ctx.fetch is for tests.
 export async function handle(request, env, store, ctx = {}) {
+  const state = {};
+  const res = await route(request, env, store, ctx, state);
+  if (state.cookie && !res.headers.has('set-cookie')) res.headers.append('Set-Cookie', state.cookie);
+  return res;
+}
+
+async function route(request, env, store, ctx, state) {
   const fetcher = ctx.fetch || fetch;
   const later = (promise) => (ctx.waitUntil ? ctx.waitUntil(promise) : promise);
   try {
@@ -262,6 +350,18 @@ export async function handle(request, env, store, ctx = {}) {
     const method = request.method;
     const ip = clientIp(request, env);
     const db = () => store || supabaseStore(env);
+
+    // Admin panel only from the office network, when ADMIN_ALLOWED_IPS is set (comma separated).
+    const allowed = String(env.ADMIN_ALLOWED_IPS || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (path.startsWith('/api/admin') && allowed.length && !allowed.includes(ip)) {
+      throw forbidden('एडमिन पैनल सिर्फ़ ऑफिस के नेटवर्क से खुलता है।');
+    }
+    const requireAdmin = async () => {
+      const s = await session(request, env, db, state);
+      const free = ['/api/admin/me', '/api/admin/password', '/api/admin/logout'];
+      if (s.user.must_change && !free.includes(path)) throw forbidden('पहले अपना नया पासवर्ड बनाएँ।');
+      return s;
+    };
 
     if (path === '/api/lead' && method === 'POST') {
       limit(`lead:${ip}`, 8, 10 * 60_000);
@@ -291,13 +391,103 @@ export async function handle(request, env, store, ctx = {}) {
     }
 
     if (path === '/api/admin/login' && method === 'POST') {
-      limit(`login:${ip}`, 5, 15 * 60_000);
-      const { password, key } = authConfig(env);
+      limit(`login:${ip}`, 20, 15 * 60_000);
+      authConfig(env);
       const body = await readJson(request);
-      if (!(await same(String(body.password || ''), password))) throw new HttpError(401, 'पासवर्ड गलत है।');
+      const username = clean(body.username || ownerName(env), 40).toLowerCase();
+      const password = String(body.password || '').slice(0, 200);
+      const lockKey = `lock:${username}`;
+      const saveLock = (value) => Promise.resolve().then(() => db().saveSettings({ [lockKey]: value })).catch(() => locks.set(lockKey, value));
+      const lock = (await Promise.resolve().then(() => db().getSettings()).catch(() => ({})))[lockKey] || locks.get(lockKey) || {};
+      const wait = Math.ceil(((lock.until || 0) - Date.now()) / 60_000);
+      if (wait > 0) throw new HttpError(429, `5 बार गलत पासवर्ड डाला गया। ${wait} मिनट बाद कोशिश करें।`);
+      let user = null;
+      if (username === ownerName(env)) {
+        if (await same(password, env.ADMIN_PASSWORD)) user = await ownerUser(env);
+      } else {
+        const found = (await db().listUsers()).find((u) => u.username === username);
+        if ((await checkPassword(password, found?.pass_hash)) && found.active !== false) user = found;
+      }
+      if (!user) {
+        const failed = (lock.failed || 0) + 1;
+        if (failed >= LOCK_TRIES) {
+          await saveLock({ failed: 0, until: Date.now() + LOCK_MS });
+          throw new HttpError(429, '5 बार गलत पासवर्ड डाला गया। यह यूज़र 15 मिनट के लिए बंद है।');
+        }
+        await saveLock({ failed });
+        throw new HttpError(401, `यूज़रनेम या पासवर्ड गलत है। ${LOCK_TRIES - failed} कोशिश बाकी।`);
+      }
+      if (lock.failed || lock.until) await saveLock({});
+      if (!user.owner) await db().updateUser(user.id, { last_login: new Date().toISOString() });
       hits.delete(`login:${ip}`);
-      const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
-      return json(200, { ok: true }, { 'Set-Cookie': cookie(request, `${expires}.${await sign(String(expires), key)}`, SESSION_SECONDS) });
+      state.cookie = await issueSession(request, env, user, Math.floor(Date.now() / 1000));
+      return json(200, { ok: true, user: publicUser(user) });
+    }
+
+    // Change your own password (also the forced change after a one-time password).
+    if (path === '/api/admin/password' && method === 'POST') {
+      const { user, demo } = await requireAdmin();
+      if (demo) throw demoOnly();
+      if (user.owner) throw new HttpError(400, 'मालिक का पासवर्ड सर्वर सेटिंग (ADMIN_PASSWORD) से बदलता है।');
+      const body = await readJson(request);
+      if (!(await checkPassword(String(body.current || ''), user.pass_hash))) throw new HttpError(400, 'मौजूदा पासवर्ड गलत है।');
+      const next = String(body.password || '');
+      const problem = passwordProblem(next, user.username);
+      if (problem) throw new HttpError(400, problem);
+      if (await checkPassword(next, user.pass_hash)) throw new HttpError(400, 'नया पासवर्ड पुराने से अलग हो।');
+      const saved = await db().updateUser(user.id, { pass_hash: await hashPassword(next), must_change: false, ver: Number(user.ver) + 1 });
+      state.cookie = await issueSession(request, env, saved, Math.floor(Date.now() / 1000));
+      return json(200, { ok: true, user: publicUser(saved) });
+    }
+
+    // Team members (admin only): list, add with a one-time password, change role, switch off, reset password.
+    const userRoute = /^\/api\/admin\/users(?:\/([0-9a-f-]{36}))?$/.exec(path);
+    if (userRoute) {
+      const { user: me, role, demo } = await requireAdmin();
+      if (demo) {
+        if (method !== 'GET') throw demoOnly();
+        return json(200, { ok: true, users: SAMPLE_USERS });
+      }
+      if (role !== 'admin') throw forbidden();
+      const id = userRoute[1];
+      if (!id && method === 'GET') {
+        return json(200, { ok: true, users: [publicUser(await ownerUser(env)), ...(await db().listUsers()).map(publicUser)] });
+      }
+      if (!id && method === 'POST') {
+        const body = await readJson(request);
+        const username = clean(body.username, 30).toLowerCase();
+        const name = clean(body.name, 60);
+        const newRole = oneOf(body.role, ['admin', 'staff']) || 'staff';
+        if (!/^[a-z0-9._-]{3,30}$/.test(username)) throw new HttpError(400, 'यूज़रनेम 3-30 अक्षर का हो (a-z, 0-9, . _ -)।');
+        if (name.length < 2) throw new HttpError(400, 'कृपया नाम लिखें।');
+        if (username === ownerName(env) || (await db().listUsers()).some((u) => u.username === username)) {
+          throw new HttpError(400, 'यह यूज़रनेम पहले से है।');
+        }
+        const temp = tempPassword();
+        const saved = await db().insertUser({ username, name, role: newRole, pass_hash: await hashPassword(temp), must_change: true, active: true, ver: 1 });
+        return json(200, { ok: true, user: publicUser(saved), temp_password: temp });
+      }
+      if (id && method === 'PATCH') {
+        const target = (await db().listUsers()).find((u) => u.id === id);
+        if (!target) throw new HttpError(404, 'यूज़र नहीं मिला।');
+        if (target.id === me.id) throw new HttpError(400, 'अपना खुद का रोल या स्थिति नहीं बदल सकते।');
+        const body = await readJson(request);
+        const patch = {};
+        let temp = '';
+        if (body.role !== undefined) {
+          patch.role = oneOf(body.role, ['admin', 'staff']);
+          if (!patch.role) throw new HttpError(400, 'रोल सही नहीं है।');
+        }
+        if (body.active !== undefined) patch.active = Boolean(body.active);
+        if (body.reset === true) {
+          temp = tempPassword();
+          Object.assign(patch, { pass_hash: await hashPassword(temp), must_change: true });
+        }
+        if (patch.active === false || patch.pass_hash) patch.ver = Number(target.ver) + 1; // ends their open sessions
+        const saved = await db().updateUser(id, patch);
+        return json(200, { ok: true, user: publicUser(saved), ...(temp ? { temp_password: temp } : {}) });
+      }
+      throw new HttpError(405, 'यह अनुरोध मान्य नहीं है।');
     }
 
     // One-click demo login (ADMIN_DEMO=true): sample data only, read-only.
@@ -311,8 +501,11 @@ export async function handle(request, env, store, ctx = {}) {
 
     // Lets the admin page know if it is signed in without a 401 in the console.
     if (path === '/api/admin/me' && method === 'GET') {
-      const role = await requireAdmin(request, env).catch((err) => (err.status === 401 ? '' : Promise.reject(err)));
-      return json(200, { ok: true, signed: Boolean(role), demo: role === 'demo', demo_login: demoOn(env), password_login: adminReady(env) });
+      const s = await session(request, env, db, state).catch((err) => (err.status === 401 ? null : Promise.reject(err)));
+      return json(200, {
+        ok: true, signed: Boolean(s), demo: Boolean(s?.demo), user: s ? publicUser(s.user) : null,
+        idle_minutes: idleSeconds(env) / 60, demo_login: demoOn(env), password_login: adminReady(env),
+      });
     }
 
     if (path === '/api/admin/logout' && method === 'POST') {
@@ -334,7 +527,7 @@ export async function handle(request, env, store, ctx = {}) {
     }
 
     if (path === '/api/admin/status' && method === 'GET') {
-      if ((await requireAdmin(request, env)) === 'demo') {
+      if ((await requireAdmin()).demo) {
         return json(200, { ok: true, demo: true, sample: true, integrations: enabled({}, {}), turnstile: false });
       }
       const settings = await db().getSettings();
@@ -342,10 +535,12 @@ export async function handle(request, env, store, ctx = {}) {
     }
 
     if (path === '/api/admin/settings' || path === '/api/admin/settings/test') {
-      if ((await requireAdmin(request, env)) === 'demo') {
+      const who = await requireAdmin();
+      if (who.demo) {
         if (method !== 'GET') throw demoOnly();
         return json(200, { ok: true, sheet_url: '', env_sheet: false, service_email: '', feed: false });
       }
+      if (who.role !== 'admin') throw forbidden();
       const settings = await db().getSettings();
       const sa = serviceAccount(env);
       const view = () => ({
@@ -379,7 +574,8 @@ export async function handle(request, env, store, ctx = {}) {
 
     const route = /^\/api\/admin\/leads(?:\/([0-9a-f-]{36})(\/sync)?)?$/.exec(path);
     if (route) {
-      if ((await requireAdmin(request, env)) === 'demo') {
+      const who = await requireAdmin();
+      if (who.demo) {
         if (route[1] || method !== 'GET') throw demoOnly();
         return json(200, { ok: true, leads: demoLeads() });
       }
@@ -400,7 +596,9 @@ export async function handle(request, env, store, ctx = {}) {
         const body = await readJson(request);
         const patch = {};
         if (body.status !== undefined) {
-          if (!STATUSES.includes(body.status)) throw new HttpError(400, 'स्टेटस सही नहीं है।');
+          const lead = (await db().list()).find((l) => l.id === id);
+          if (!lead) throw new HttpError(404, 'लीड नहीं मिली।');
+          if (!(lead.type === 'job' ? JOB_STATUSES : STATUSES).includes(body.status)) throw new HttpError(400, 'स्टेटस सही नहीं है।');
           patch.status = body.status;
         }
         if (body.notes !== undefined) patch.notes = String(body.notes).slice(0, 2000);
@@ -409,6 +607,7 @@ export async function handle(request, env, store, ctx = {}) {
         return json(200, { ok: true, lead });
       }
       if (id && method === 'DELETE') {
+        if (who.role !== 'admin') throw forbidden('लीड सिर्फ़ एडमिन हटा सकता है।');
         await db().remove(id);
         return json(200, { ok: true });
       }

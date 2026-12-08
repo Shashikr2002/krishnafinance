@@ -14,6 +14,8 @@
   <img src="/img/logo-400.webp" alt="Shri Krishna Financial Service" width="400" height="199">
   <h1>एडमिन लॉगिन</h1>
   <div id="pwbox">
+    <label for="username">यूज़रनेम</label>
+    <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin">
     <label for="password">पासवर्ड</label>
     <input id="password" type="password" autocomplete="current-password">
     <button type="submit">लॉगिन करें</button>
@@ -33,6 +35,8 @@
     <button data-view="loan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V10l7-6 7 6v11"/></svg>लोन पूछताछ</button>
     <button data-view="job"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>नौकरी आवेदन</button>
     <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>सेटिंग्स / Google Sheet</button>
+    <button data-view="users" id="usersbtn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg>टीम / यूज़र</button>
+    <div class="who"><b id="whoname"></b><span id="whorole"></span><button id="pwbtn" class="linkbtn" type="button">पासवर्ड बदलें</button></div>
     <button id="logout" class="out">लॉगआउट</button>
   </aside>
 
@@ -63,6 +67,32 @@
         <tbody id="rows"></tbody>
       </table></div>
       <div class="pager"><button id="prev" class="ghost">पिछला</button><span id="page"></span><button id="next" class="ghost">अगला</button></div>
+    </section>
+
+    <section id="usersview" hidden>
+      <div class="panel">
+        <h2>नया यूज़र जोड़ें</h2>
+        <p class="help"><b>स्टाफ</b>: लीड देखना, स्टेटस और नोट्स बदलना, नई लीड जोड़ना। <b>एडमिन</b>: इसके अलावा लीड हटाना, Excel/CSV डाउनलोड, सेटिंग्स और यूज़र संभालना।</p>
+        <form id="userform" class="userform">
+          <label>नाम<input name="name" required maxlength="60" placeholder="जैसे: पूजा शर्मा"></label>
+          <label>यूज़रनेम<input name="username" required maxlength="30" pattern="[a-z0-9._\-]{3,30}" autocapitalize="none" spellcheck="false" placeholder="जैसे: pooja"></label>
+          <label>रोल<select name="role"><option value="staff">स्टाफ</option><option value="admin">एडमिन</option></select></label>
+          <button type="submit">यूज़र बनाएँ</button>
+        </form>
+        <div id="tempbox" class="tempbox" hidden>
+          <p><b id="tempfor"></b> का एक-बार का पासवर्ड (सिर्फ़ अभी दिखेगा, कॉपी करके उन्हें दें):</p>
+          <div class="copyrow"><code id="temppw"></code><button type="button" class="ghost" id="copytemp">कॉपी</button></div>
+          <p class="help">पहली बार लॉगिन करते ही उन्हें अपना नया पासवर्ड बनाना होगा।</p>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>टीम</h2>
+        <div class="table"><table>
+          <thead><tr><th>नाम</th><th>यूज़रनेम</th><th>रोल</th><th>स्थिति</th><th>आख़िरी लॉगिन</th><th></th></tr></thead>
+          <tbody id="userrows"></tbody>
+        </table></div>
+        <p class="help">कर्मचारी के जाने पर उसे तुरंत <b>बंद</b> करें: उसका लॉगिन उसी समय खत्म हो जाता है।</p>
+      </div>
     </section>
 
     <section id="settingsview" hidden>
@@ -123,6 +153,18 @@
     <label>संदेश / नोट<input name="message" maxlength="500"></label>
     <p class="err" role="alert"></p>
     <div class="actions"><button type="button" class="ghost" id="cancel">रद्द करें</button><button type="submit">सेव करें</button></div>
+  </form>
+</dialog>
+<dialog id="pwdialog" aria-labelledby="pwtitle">
+  <form id="pwform">
+    <h2 id="pwtitle">पासवर्ड बदलें</h2>
+    <p id="pwforced" class="help" hidden>सुरक्षा के लिए पहले अपना नया पासवर्ड बनाएँ। उसके बाद पैनल खुलेगा।</p>
+    <label>मौजूदा पासवर्ड<input name="current" type="password" required autocomplete="current-password"></label>
+    <label>नया पासवर्ड<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
+    <label>नया पासवर्ड दोबारा<input name="again" type="password" required minlength="10" autocomplete="new-password"></label>
+    <p class="help">कम से कम 10 अक्षर, जिसमें अक्षर और अंक दोनों हों।</p>
+    <p class="err" role="alert"></p>
+    <div class="actions"><button type="button" class="ghost" id="pwcancel">रद्द करें</button><button type="submit">पासवर्ड सेव करें</button></div>
   </form>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>

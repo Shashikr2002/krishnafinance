@@ -15,6 +15,7 @@ const root = import.meta.dirname;
 const PUBLIC = join(root, process.argv.includes('--dist') ? 'dist' : 'public'); // --dist: test the Vercel build output
 const DATA = join(root, 'data', 'leads.json');
 const SETTINGS = join(root, 'data', 'settings.json');
+const USERS = join(root, 'data', 'users.json');
 const ENV_FILE = join(root, '.env');
 const PORT = Number(process.env.PORT) || 5190;
 const MOCK_SHEET = process.argv.includes('--mock-sheet');
@@ -83,6 +84,28 @@ const fileStore = {
   },
   async remove(id) {
     await writeRows((await readRows()).filter((r) => r.id !== id));
+  },
+  async listUsers() {
+    try {
+      return JSON.parse(await readFile(USERS, 'utf8'));
+    } catch {
+      return [];
+    }
+  },
+  async insertUser(user) {
+    const now = new Date().toISOString();
+    const row = { id: randomUUID(), ...user, created_at: now, updated_at: now };
+    await mkdir(join(root, 'data'), { recursive: true });
+    await writeFile(USERS, JSON.stringify([...(await this.listUsers()), row], null, 2));
+    return row;
+  },
+  async updateUser(id, patch) {
+    const users = await this.listUsers();
+    const row = users.find((u) => u.id === id);
+    if (!row) return null;
+    Object.assign(row, patch, { updated_at: new Date().toISOString() });
+    await writeFile(USERS, JSON.stringify(users, null, 2));
+    return row;
   },
   async getSettings() {
     try {

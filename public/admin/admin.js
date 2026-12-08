@@ -2,7 +2,11 @@
 import { xlsxBlob } from '/admin/xlsx.js';
 
 const $ = (s) => document.querySelector(s);
-const STATUS = { new: 'नई', contacted: 'संपर्क हुआ', in_progress: 'प्रक्रिया में', converted: 'सफल', rejected: 'बंद / अस्वीकृत' };
+const LOAN_STATUS = { new: 'नई', contacted: 'संपर्क हुआ', in_progress: 'प्रक्रिया में', converted: 'सफल', rejected: 'बंद / अस्वीकृत' };
+const JOB_STATUS = { new: 'नया', shortlisted: 'शॉर्टलिस्ट', interview: 'इंटरव्यू', selected: 'चयनित', rejected: 'अस्वीकृत' };
+const STATUS = { ...LOAN_STATUS, ...JOB_STATUS, new: 'नई / नया', rejected: 'बंद / अस्वीकृत' };
+const statusFor = (type) => (type === 'job' ? JOB_STATUS : LOAN_STATUS);
+const ROLE = { admin: 'एडमिन', staff: 'स्टाफ' };
 const SYNC = { ok: 'जुड़ गया', failed: 'नहीं जुड़ा', off: 'बंद' };
 const INTG = { sheet: 'Google Sheet', whatsapp: 'WhatsApp ऑटो-मैसेज (Meta Cloud API)', voice: 'ऑटो कॉल (Exotel)', email: 'ईमेल सूचना (Resend)' };
 const PAGE = 25;
@@ -34,15 +38,18 @@ function toast(text, bad = false) {
   toastTimer = setTimeout(() => (t.className = ''), 3500);
 }
 
-async function api(path, method = 'GET', body) {
+async function api(path, method = 'GET', body, background = false) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (background) headers['x-background'] = '1'; // auto refresh: does not keep an idle session alive
   const res = await fetch(`/api/admin${path}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: body && JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') showLogin();
-  if (!res.ok) throw new Error(res.status === 401 ? 'कृपया लॉगिन करें।' : data.msg || 'अनुरोध पूरा नहीं हुआ।');
+  if (res.status === 403 && /नया पासवर्ड/.test(data.msg || '')) askPassword(true);
+  if (!res.ok) throw new Error(res.status === 401 && path !== '/login' ? 'कृपया लॉगिन करें।' : data.msg || 'अनुरोध पूरा नहीं हुआ।');
   return data;
 }
 
@@ -57,11 +64,38 @@ function showLogin() {
   $('#pwbox').hidden = !me.password_login;
   $('#demobox').hidden = !me.demo_login;
   $('#demo-or').hidden = !me.password_login;
-  (me.password_login ? $('#password') : $('#demologin')).focus();
+  (me.password_login ? $('#username') : $('#demologin')).focus();
 }
 
-async function load() {
-  const [list, st] = await Promise.all([api('/leads'), api('/status')]);
+// Signed-in person: name in the sidebar, admin-only controls hidden for staff.
+let user = null;
+function applyUser(u) {
+  user = u || { name: 'डेमो', role: 'admin', username: 'demo' };
+  const admin = user.role === 'admin';
+  $('#whoname').textContent = user.name || user.username;
+  $('#whorole').textContent = `${user.username} · ${ROLE[user.role] || ''}`;
+  $('#usersbtn').hidden = !admin;
+  document.querySelector('[data-view="settings"]').hidden = !admin;
+  for (const id of ['#xlsx', '#csv', '#delete']) $(id).hidden = !admin;
+  if (!admin && ['settings', 'users'].includes(view)) document.querySelector('[data-view="all"]').click();
+  if (user.must_change) askPassword(true);
+}
+
+// Idle logout in the browser too (the server ends the session on its own as well).
+let lastActive = Date.now();
+['click', 'keydown', 'pointermove', 'scroll', 'touchstart'].forEach((ev) => addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true }));
+setInterval(async () => {
+  if ($('#app').hidden || me.demo || !me.idle_minutes) return;
+  if (Date.now() - lastActive > me.idle_minutes * 60_000) {
+    await api('/logout', 'POST', {}).catch(() => {});
+    sessionStorage.setItem('skfs-out', '1');
+    showLogin();
+    $('#login .err').textContent = `${me.idle_minutes} मिनट कुछ न करने पर आप अपने आप लॉगआउट हो गए। दोबारा लॉगिन करें।`;
+  }
+}, 30_000);
+
+async function load(background = false) {
+  const [list, st] = await Promise.all([api('/leads', 'GET', undefined, background), api('/status', 'GET', undefined, background)]);
   leads = list.leads;
   status = st;
   $('#login').hidden = true;
@@ -72,6 +106,7 @@ async function load() {
   badge.hidden = false;
   badge.textContent = st.integrations.sheet ? 'Google Sheet: चालू' : 'Google Sheet: बंद';
   badge.className = `sheetbadge ${st.integrations.sheet ? 'on' : ''}`;
+  if (!background) applyUser(me.user);
   render();
 }
 
@@ -97,7 +132,7 @@ function render() {
     ['कुल', scope.length],
     ['आज', scope.filter((l) => new Date(l.created_at).toDateString() === today).length],
     ['नई (कॉल बाकी)', scope.filter((l) => l.status === 'new').length],
-    ['सफल', scope.filter((l) => l.status === 'converted').length],
+    [view === 'job' ? 'चयनित' : 'सफल / चयनित', scope.filter((l) => l.status === 'converted' || l.status === 'selected').length],
   ];
   $('#kpis').replaceChildren(
     ...cards.map(([label, value]) => {
@@ -117,7 +152,7 @@ function render() {
     const first = el('td');
     first.append(name);
     const st = el('td');
-    st.append(el('span', STATUS[l.status], `chip ${l.status}`));
+    st.append(el('span', statusFor(l.type)[l.status] || STATUS[l.status], `chip ${l.status}`));
     const sheet = el('td');
     const s = l.sync?.sheet || 'off';
     sheet.append(el('span', SYNC[s] || s, `sync ${s}`));
@@ -182,6 +217,7 @@ function open(lead) {
   ].filter(([, v]) => v);
   $('#dinfo').replaceChildren(...info.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
   syncBox(lead);
+  $('#dstatus').replaceChildren(...Object.entries(statusFor(lead.type)).map(([v, label]) => new Option(label, v)));
   $('#dstatus').value = lead.status;
   $('#dnotes').value = lead.notes || '';
   $('#detail').showModal();
@@ -192,7 +228,7 @@ const HEAD = ['तारीख', 'क्रमांक', 'प्रकार', 
 const exportRows = () =>
   filtered().map((l) => [
     new Date(l.created_at).toLocaleString('en-IN'), ref(l), l.type === 'job' ? 'नौकरी' : 'लोन', l.name, l.phone, l.email, l.city, l.state,
-    l.amount_range, l.details?.purpose, l.details?.role, l.details?.experience, l.details?.message, STATUS[l.status], l.notes,
+    l.amount_range, l.details?.purpose, l.details?.role, l.details?.experience, l.details?.message, statusFor(l.type)[l.status] || STATUS[l.status], l.notes,
     l.source, SYNC[l.sync?.sheet] || '',
   ]);
 function download(blob, ext) {
@@ -271,9 +307,14 @@ $('#testsheet').onclick = async () => {
 $('#copysa').onclick = () => navigator.clipboard?.writeText($('#saemail').textContent).then(() => toast('ईमेल कॉपी हो गया।'));
 
 // ---------- wiring ----------
-for (const select of [$('#status'), $('#dstatus')]) {
-  select.append(...Object.entries(STATUS).map(([value, label]) => new Option(label, value)));
+// Status filter follows the view: loan steps, job steps, or all of them.
+function statusFilter() {
+  const list = view === 'job' ? JOB_STATUS : view === 'loan' ? LOAN_STATUS : STATUS;
+  const keep = $('#status').value;
+  $('#status').replaceChildren(new Option('सभी स्टेटस', ''), ...Object.entries(list).map(([v, label]) => new Option(label, v)));
+  $('#status').value = list[keep] ? keep : '';
 }
+statusFilter();
 
 $('#demologin').onclick = async () => {
   const err = $('#login .err');
@@ -290,13 +331,16 @@ $('#login').onsubmit = async (e) => {
   e.preventDefault();
   const err = $('#login .err');
   err.textContent = '';
-  if (!$('#password').value) {
-    err.textContent = 'कृपया पासवर्ड लिखें।';
+  if (!$('#username').value.trim() || !$('#password').value) {
+    err.textContent = 'कृपया यूज़रनेम और पासवर्ड लिखें।';
     return;
   }
   try {
-    await api('/login', 'POST', { password: $('#password').value });
+    const r = await api('/login', 'POST', { username: $('#username').value.trim(), password: $('#password').value });
     $('#password').value = '';
+    sessionStorage.removeItem('skfs-out');
+    me = { ...me, signed: true, demo: false, user: r.user };
+    lastActive = Date.now();
     await load();
   } catch (error) {
     err.textContent = error.message;
@@ -312,6 +356,7 @@ $('#logout').onclick = async () => {
 // Demo mode (ADMIN_DEMO=true): the panel opens straight away with sample data, no password.
 async function openDemo() {
   await api('/demo', 'POST', {});
+  me = { ...me, signed: true, demo: true, user: null };
   return load();
 }
 
@@ -321,9 +366,12 @@ document.querySelectorAll('[data-view]').forEach((button) => {
     page = 0;
     document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b === button));
     $('#title').textContent = button.textContent;
-    $('#leadsview').hidden = view === 'settings';
+    $('#leadsview').hidden = ['settings', 'users'].includes(view);
     $('#settingsview').hidden = view !== 'settings';
+    $('#usersview').hidden = view !== 'users';
+    statusFilter();
     if (view === 'settings') loadSettings();
+    else if (view === 'users') loadUsers();
     else render();
   };
 });
@@ -378,7 +426,111 @@ $('#addform').onsubmit = async (e) => {
 };
 
 // Keep the list fresh while the panel is open.
-setInterval(() => !$('#app').hidden && view !== 'settings' && !document.querySelector('dialog[open]') && load().catch(() => {}), 60_000);
+setInterval(() => !$('#app').hidden && !['settings', 'users'].includes(view) && !document.querySelector('dialog[open]') && load(true).catch(() => {}), 60_000);
+
+// ---------- password ----------
+function askPassword(forced = false) {
+  const d = $('#pwdialog');
+  $('#pwform').reset();
+  $('#pwform .err').textContent = '';
+  $('#pwforced').hidden = !forced;
+  $('#pwcancel').hidden = forced;
+  d.dataset.forced = forced ? '1' : '';
+  if (!d.open) d.showModal();
+}
+$('#pwdialog').addEventListener('cancel', (e) => { if ($('#pwdialog').dataset.forced) e.preventDefault(); });
+$('#pwbtn').onclick = () => {
+  if (me.demo) return toast('डेमो में पासवर्ड नहीं बदलता।', true);
+  if (user?.owner) return toast('मालिक का पासवर्ड सर्वर सेटिंग (ADMIN_PASSWORD) से बदलता है।', true);
+  askPassword(false);
+};
+$('#pwcancel').onclick = () => $('#pwdialog').close();
+$('#pwform').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const err = $('#pwform .err');
+  if (f.password !== f.again) {
+    err.textContent = 'दोनों नए पासवर्ड एक जैसे नहीं हैं।';
+    return;
+  }
+  try {
+    const r = await api('/password', 'POST', { current: f.current, password: f.password });
+    me.user = r.user;
+    $('#pwdialog').dataset.forced = '';
+    $('#pwdialog').close();
+    await load();
+    toast('नया पासवर्ड सेव हो गया।');
+  } catch (error) {
+    err.textContent = error.message;
+  }
+};
+
+// ---------- team users (admin) ----------
+const when = (iso) => (iso ? date(iso) : '—');
+async function loadUsers() {
+  try {
+    const { users } = await api('/users');
+    $('#userrows').replaceChildren(
+      ...users.map((u) => {
+        const tr = el('tr');
+        const roleCell = el('td');
+        roleCell.append(el('span', u.owner ? 'मालिक' : ROLE[u.role], `chip ${u.owner ? 'owner' : u.role}`));
+        const stateCell = el('td');
+        stateCell.append(el('span', u.active ? (u.must_change ? 'चालू · पासवर्ड बनाना बाकी' : 'चालू') : 'बंद', `chip ${u.active ? 'converted' : 'off'}`));
+        const acts = el('td');
+        const box = el('div', null, 'rowacts');
+        if (!u.owner && u.id !== user?.id) {
+          const role = el('select');
+          role.append(new Option('स्टाफ', 'staff'), new Option('एडमिन', 'admin'));
+          role.value = u.role;
+          role.setAttribute('aria-label', `${u.name} का रोल`);
+          role.onchange = () => changeUser(u, { role: role.value }, `${u.name} अब ${ROLE[role.value]} है।`);
+          const toggle = el('button', u.active ? 'बंद करें' : 'चालू करें', u.active ? 'ghost danger' : 'ghost');
+          toggle.onclick = () => {
+            if (u.active && !confirm(`${u.name} का लॉगिन बंद करना है? उनका खुला पैनल भी तुरंत बंद हो जाएगा।`)) return;
+            changeUser(u, { active: !u.active }, u.active ? `${u.name} बंद कर दिया गया।` : `${u.name} फिर से चालू है।`);
+          };
+          const reset = el('button', 'पासवर्ड रीसेट', 'ghost');
+          reset.onclick = () => confirm(`${u.name} के लिए नया एक-बार का पासवर्ड बनाना है?`) && changeUser(u, { reset: true }, 'नया पासवर्ड बन गया।');
+          box.append(role, toggle, reset);
+        }
+        acts.append(box);
+        tr.append(el('td', u.name), el('td', u.username, 'mono'), roleCell, stateCell, el('td', when(u.last_login)), acts);
+        return tr;
+      }),
+    );
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+function showTemp(u, pw) {
+  $('#tempfor').textContent = `${u.name} (${u.username})`;
+  $('#temppw').textContent = pw;
+  $('#tempbox').hidden = false;
+}
+async function changeUser(u, patch, msg) {
+  try {
+    const r = await api(`/users/${u.id}`, 'PATCH', patch);
+    if (r.temp_password) showTemp(r.user, r.temp_password);
+    toast(msg);
+  } catch (e) {
+    toast(e.message, true);
+  }
+  loadUsers();
+}
+$('#userform').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/users', 'POST', Object.fromEntries(new FormData(e.target)));
+    e.target.reset();
+    showTemp(r.user, r.temp_password);
+    toast('यूज़र बन गया।');
+    loadUsers();
+  } catch (error) {
+    toast(error.message, true);
+  }
+};
+$('#copytemp').onclick = () => navigator.clipboard?.writeText($('#temppw').textContent).then(() => toast('पासवर्ड कॉपी हो गया।'));
 
 api('/me')
   .then((r) => {
