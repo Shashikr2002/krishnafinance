@@ -1,14 +1,24 @@
 // node test.mjs  – checks the API with an in-memory store. No network, no real data.
 import assert from 'node:assert/strict';
 import { randomUUID, randomBytes, generateKeyPairSync, createVerify } from 'node:crypto';
-import { handle } from './server/api.js';
+import { readFileSync } from 'node:fs';
+import { handle, nextTry } from './server/api.js';
 
 const rows = [];
+const files = [];
+const blobs = new Map();
 let settings = {};
 const store = {
   getSettings: async () => ({ ...settings }),
+  getSetting: async (k) => settings[k],
+  countTry: async (k, max, seconds) => (settings[k] = nextTry(settings[k], max, seconds)),
   saveSettings: async (v) => { settings = { ...settings, ...v }; },
   list: async () => rows,
+  get: async (id) => rows.find((x) => x.id === id) || null,
+  listFiles: async (id) => files.filter((f) => f.lead_id === id),
+  saveFile: async (row, bytes) => { files.push(row); blobs.set(`${row.lead_id}/${row.doc_key}`, bytes); },
+  readFile: async (id, key) => blobs.get(`${id}/${key}`),
+  removeFiles: async (id, keys) => { for (const k of keys) blobs.delete(`${id}/${k}`); },
   insert: async (l) => { const r = { id: randomUUID(), status: 'new', notes: '', ...l }; rows.push(r); return r; },
   update: async (id, p) => { const r = rows.find((x) => x.id === id); return r ? Object.assign(r, p) : null; },
   remove: async (id) => { const i = rows.findIndex((x) => x.id === id); if (i >= 0) rows.splice(i, 1); },
@@ -252,39 +262,25 @@ console.log('All API tests passed.');
   console.log('Admin session check passed.');
 }
 
-// Demo login: one click, sample data only, real leads never shown, nothing can be changed.
+// No login, no data: every admin route is closed, and the old one-click demo is gone.
 {
+  const some = rows[0].id;
+  const oldDemo = { cookie: 'skfs_session=d9999999999.forged' };
+  const closed = [
+    ['/api/admin/leads', 'GET'], ['/api/admin/leads', 'POST'], [`/api/admin/leads/${some}`, 'PATCH'], [`/api/admin/leads/${some}`, 'DELETE'],
+    [`/api/admin/leads/${some}/sync`, 'POST'], [`/api/admin/leads/${some}/loan`, 'POST'], [`/api/admin/leads/${some}/reveal`, 'POST'],
+    [`/api/admin/leads/${some}/files`, 'GET'], [`/api/admin/leads/${some}/files/pan_card`, 'GET'], ['/api/admin/users', 'GET'], ['/api/admin/users', 'POST'],
+    ['/api/admin/status', 'GET'], ['/api/admin/settings', 'GET'], ['/api/admin/settings', 'PUT'], ['/api/admin/settings/test', 'POST'], ['/api/admin/password', 'POST'],
+  ];
   const demoEnv = { ...env, ADMIN_DEMO: 'true' };
-  assert.equal((await call('/api/admin/demo', 'POST', {}, {}, env)).status, 404, 'demo off by default');
-  const me0 = await call('/api/admin/me', 'GET', null, {}, demoEnv);
-  assert.equal(me0.body.demo_login, true);
-  assert.equal(me0.body.password_login, true);
-  const d = await call('/api/admin/demo', 'POST', {}, {}, demoEnv);
-  assert.equal(d.status, 200);
-  const dc = { cookie: d.cookie.split(';')[0] };
-  assert.equal((await call('/api/admin/me', 'GET', null, dc, demoEnv)).body.demo, true);
-  const list = await call('/api/admin/leads', 'GET', null, dc, demoEnv);
-  assert.equal(list.status, 200);
-  assert.ok(list.body.leads.length >= 10);
-  assert.ok(list.body.leads.every((l) => l.name.endsWith('(डेमो)')), 'only sample leads');
-  assert.ok(!list.body.leads.some((l) => rows.some((x) => x.id === l.id)), 'no real leads in demo');
-  assert.equal((await call('/api/admin/status', 'GET', null, dc, demoEnv)).body.sample, true);
-  assert.equal((await call(`/api/admin/leads/${list.body.leads[0].id}`, 'PATCH', { status: 'contacted' }, dc, demoEnv)).status, 403);
-  assert.equal((await call(`/api/admin/leads/${list.body.leads[0].id}`, 'DELETE', null, dc, demoEnv)).status, 403);
-  assert.equal((await call('/api/admin/leads', 'POST', loan, dc, demoEnv)).status, 403);
-  assert.equal((await call('/api/admin/settings', 'PUT', { sheet_url: '' }, dc, demoEnv)).status, 403);
-  assert.equal((await call('/api/admin/settings/test', 'POST', {}, dc, demoEnv)).status, 403);
-  assert.equal((await call('/api/admin/leads', 'GET', null, dc, env)).status, 401, 'demo cookie dead once demo is off');
-  // A demo cookie can never pass as a password session, even with "d" removed.
-  const forged = { cookie: dc.cookie.replace('skfs_session=d', 'skfs_session=') };
-  assert.equal((await call('/api/admin/leads', 'GET', null, forged, demoEnv)).status, 401);
-  // Demo only, no password set: login page still works, real data stays locked.
-  const onlyDemo = { SESSION_SECRET: env.SESSION_SECRET, ADMIN_DEMO: '1' };
-  const me1 = await call('/api/admin/me', 'GET', null, {}, onlyDemo);
-  assert.equal(me1.status, 200);
-  assert.equal(me1.body.password_login, false);
-  assert.equal((await call('/api/admin/leads', 'GET', null, {}, onlyDemo)).status, 401);
-  console.log('Admin demo checks passed.');
+  for (const [path, method] of closed) {
+    for (const headers of [{}, oldDemo]) assert.equal((await call(path, method, method === 'GET' ? null : {}, headers, demoEnv)).status, 401, `${method} ${path}`);
+  }
+  assert.equal((await call('/api/admin/demo', 'POST', {}, {}, demoEnv)).status, 404);
+  const meNow = (await call('/api/admin/me', 'GET', null, {}, demoEnv)).body;
+  assert.deepEqual([meNow.signed, meNow.user, 'demo_login' in meNow], [false, null, false]);
+  assert.equal((await call('/api/admin/leads', 'GET', null, {}, { SESSION_SECRET: env.SESSION_SECRET, ADMIN_DEMO: '1' })).status, 503, 'no password set -> closed');
+  console.log('Admin closed without login: passed.');
 }
 
 // Vercel adapter: /api/* is rewritten to /api/handler?__p=*.
@@ -360,9 +356,33 @@ console.log('All API tests passed.');
   assert.ok(res.body.temp_password);
   assert.equal((await call('/api/admin/login', 'POST', { username: 'pooja', password: res.body.temp_password }, {}, uEnv)).body.user.must_change, true);
 
-  // lockout after 5 wrong passwords, even with the right one afterwards
-  for (let i = 0; i < 5; i += 1) await call('/api/admin/login', 'POST', { username: 'pooja', password: 'galat-password1' }, {}, uEnv);
-  assert.equal((await call('/api/admin/login', 'POST', { username: 'pooja', password: res.body.temp_password }, {}, uEnv)).status, 429);
+  // lockout after 5 wrong passwords from one network, even with the right one afterwards
+  const from = (a) => ({ 'cf-connecting-ip': a });
+  const tryLogin = (username, password, address) => call('/api/admin/login', 'POST', { username, password }, from(address), uEnv);
+  for (let i = 0; i < 5; i += 1) await tryLogin('pooja', 'galat-password1', 'stranger');
+  assert.equal((await tryLogin('pooja', res.body.temp_password, 'stranger')).status, 429);
+  assert.equal((await tryLogin('pooja', res.body.temp_password, 'office')).status, 200, 'a stranger cannot lock the user out');
+
+  // parallel tries are counted before the password is checked
+  const burst = await Promise.all(Array.from({ length: 12 }, () => tryLogin('boss', 'galat-password1', 'burst')));
+  assert.deepEqual([burst.filter((x) => x.status === 401).length, burst.filter((x) => x.status === 429).length], [4, 8]);
+  assert.equal(settings['lock:boss'].n, 5, 'refused tries do not add to the shared count');
+
+  // shared cap across networks
+  for (let i = 0; i < 45; i += 1) await tryLogin('boss', 'galat-password1', `net${i}`);
+  assert.equal((await tryLogin('boss', env.ADMIN_PASSWORD, 'fresh')).status, 429);
+  settings['lock:boss'].since -= 16 * 60;
+  assert.equal((await tryLogin('boss', env.ADMIN_PASSWORD, 'fresh')).status, 200, 'the lock ends after 15 minutes');
+
+  // unknown usernames get the same answers but never a database row
+  const unknown = [];
+  for (let i = 0; i < 6; i += 1) unknown.push((await tryLogin('nobody', 'galat-password1', 'ghost')).status);
+  assert.deepEqual(unknown, [401, 401, 401, 401, 429, 429]);
+  assert.ok(!Object.keys(settings).some((k) => k.startsWith('lock:nobody')));
+
+  // the owner's session version is keyed with SESSION_SECRET, not a bare hash of the password
+  const version = async (e) => (await tryLogin('boss', e.ADMIN_PASSWORD, 'v')).cookie && (await call('/api/admin/login', 'POST', { username: 'boss', password: e.ADMIN_PASSWORD }, from('v'), e)).cookie.split('~')[1];
+  assert.notEqual(await version(uEnv), await version({ ...uEnv, SESSION_SECRET: randomBytes(32).toString('hex') }));
 
   // idle timeout: the cookie lives ADMIN_IDLE_MINUTES; background refresh does not renew it
   const idleEnv = { ...uEnv, ADMIN_IDLE_MINUTES: '10' };
@@ -376,4 +396,190 @@ console.log('All API tests passed.');
   assert.equal((await call('/api/admin/me', 'GET', null, owner, ipEnv)).status, 403);
   assert.equal((await call('/api/admin/me', 'GET', null, { ...owner, 'cf-connecting-ip': '198.51.100.7' }, ipEnv)).status, 200);
   console.log('Team users, roles, lockout, idle and IP checks passed.');
+}
+
+// ---------- public forms, encryption and documents ----------
+{
+  const { FORM_STATES, GENDERS, FORM_PURPOSES, FORM_ROLES, FORM_AMOUNTS, uploadToken } = await import('./server/api.js');
+  const { DOCS, MAX_FILE, seal, unseal, sealText, unsealText } = await import('./server/vault.js');
+
+  // The server lists must match what the page really offers.
+  const html = readFileSync(new URL('./public/index.html', import.meta.url), 'utf8');
+  const formJs = readFileSync(new URL('./public/form.js', import.meta.url), 'utf8');
+  const options = (id) => [...new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)</select>`).exec(html)[1].matchAll(/<option( value="([^"]*)")?>([^<]*)</g)]
+    .map((m) => (m[1] ? m[2] : m[3])).filter(Boolean).map((s) => s.normalize());
+  const norm = (list) => list.map((s) => s.normalize());
+  for (const [id, list] of [['gender', GENDERS], ['jGender', GENDERS], ['purpose', FORM_PURPOSES], ['jProfile', FORM_ROLES], ['a', FORM_AMOUNTS]]) {
+    assert.deepEqual(options(id), norm(list), `options of #${id}`);
+  }
+  for (const name of ['INDIA', 'DISTRICTS']) {
+    const keys = [...new RegExp(`const ${name} = \\{([\\s\\S]*?)\\n\\};`).exec(formJs)[1].matchAll(/"([^"]+)":/g)].map((m) => m[1]);
+    assert.deepEqual(keys, FORM_STATES, name);
+  }
+  assert.deepEqual([...html.matchAll(/data-key="(\w+)"/g)].map((m) => m[1]), [...Object.keys(DOCS.loan), ...Object.keys(DOCS.job)]);
+  // The site takes no payment and asks for no applicant fee.
+  assert.match(formJs, /PAYMENT_ENABLED: false/);
+  assert.match(formJs, /UPI_ID: '',/);
+  assert.doesNotMatch(html + formJs, /3,500|3500|प्रोसेसिंग फीस|आवेदन शुल्क|upi:\/\/|@ok\w+|UTR|#refund|#shulk|qr\.js/);
+
+  // Encryption round trip, bound to the lead id.
+  const kEnv = { ...env, DATA_ENCRYPTION_KEY: randomBytes(32).toString('base64') };
+  const hexEnv = { ...env, DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex') };
+  for (const e of [kEnv, hexEnv]) assert.equal(await unsealText(e, await sealText(e, 'ABCDE1234F', 'id1:pan'), 'id1:pan'), 'ABCDE1234F');
+  const box = await seal(kEnv, new TextEncoder().encode('secret file'), 'id1:file:pan_card');
+  assert.ok(!Buffer.from(box).includes('secret file'));
+  assert.notDeepEqual(await seal(kEnv, new TextEncoder().encode('secret file'), 'id1:file:pan_card'), box, 'new IV every time');
+  await assert.rejects(unseal(kEnv, box, 'id2:file:pan_card'), 'another lead');
+  await assert.rejects(unseal(hexEnv, box, 'id1:file:pan_card'), 'another key');
+  const flipped = Uint8Array.from(box);
+  flipped[flipped.length - 1] ^= 1;
+  await assert.rejects(unseal(kEnv, flipped, 'id1:file:pan_card'), 'tampered');
+
+  const post = async (path, body, theEnv = kEnv, headers = {}) => {
+    const res = await handle(new Request(`https://x.test${path}`, { method: 'POST', headers: { 'cf-connecting-ip': `f${ip++}`, ...headers }, body }), theEnv, store);
+    return { status: res.status, body: await res.json() };
+  };
+  const form = (fields) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.set(k, v); return fd; };
+  const PAN = 'ABCDE1234F';
+  const ACCOUNT = '123456789012';
+  const loanForm = {
+    full_name: 'राम कुमार', mother_name: 'सीता', spouse_name: '', dob: '1990-05-17', gender: 'पुरुष', mobile: '9876543210', email: '', loan_amount: '500000',
+    loan_purpose: 'व्यापार / बिज़नेस', pan_number: PAN, account_holder: 'राम कुमार', account_number: ACCOUNT, ifsc: 'SBIN0001234',
+    state: 'Uttar Pradesh', city: 'Agra', city_other: '', address_line1: 'गाँव', address_line2: '12', address_line3: '-', address_line4: 'मंदिर', pincode: '282001',
+    guarantor1_name: 'A', guarantor1_mobile: '9876500001', guarantor2_name: 'B', guarantor2_mobile: '9876500002', website: '',
+    application_id: 'SK123456789', undertaking_accepted: 'yes', undertaking_time: new Date().toISOString(),
+    documents: 'pan_card,aadhaar_front,aadhaar_back',
+  };
+  const jobForm = {
+    job_profile: 'Tele Sales (Female Only)', name: 'पूजा', gender: 'महिला', email: 'p@example.com', mobile: '9876543211', whatsapp: '9876543211',
+    address: 'मकान 1\r\nगली 2', state: 'Delhi', district: '__other__', district_other: 'नया ज़िला', pincode: '110001', pan_number: PAN,
+    aadhaar_number: '234123412346', website: '', application_id: 'JB123456789', declaration_accepted: 'yes', submitted_at: new Date().toISOString(),
+    documents: 'job_pan,job_resume',
+  };
+
+  let r = await post('/api/loan', form(loanForm));
+  assert.equal(r.status, 200, r.body.msg);
+  const token = r.body.upload;
+  const lead = rows.at(-1);
+  assert.ok(token.startsWith(`${lead.id}.loan.`));
+  assert.ok(!JSON.stringify(lead).includes(PAN) && !JSON.stringify(lead).includes(ACCOUNT), 'no plaintext numbers');
+  assert.equal(await unsealText(kEnv, lead.details.secure.account, `${lead.id}:account`), ACCOUNT);
+  assert.match(lead.details.message, /चुने गए दस्तावेज़: पैन कार्ड, आधार \(आगे\)/);
+  r = await post('/api/job', form(jobForm));
+  assert.equal(r.status, 200, r.body.msg);
+  const jobRow = rows.at(-1);
+  const jobToken = r.body.upload;
+  assert.deepEqual([jobRow.city, jobRow.details.role, jobRow.consent], ['नया ज़िला', 'Tele Sales (Female Only)', true]);
+  assert.ok(!JSON.stringify(jobRow).includes('234123412346') && jobRow.details.message.includes('XXXX2346'), 'Aadhaar: last 4 only');
+  assert.deepEqual(Object.keys(jobRow.details.secure), ['pan']);
+
+  // A UTR or fee sent by an old cached page is ignored.
+  assert.equal((await post('/api/loan', form({ ...loanForm, application_fee: '3500', upi_utr: '412345678901' }))).status, 200);
+  assert.doesNotMatch(rows.at(-1).details.message, /UTR|शुल्क|412345678901/);
+
+  const count = rows.length;
+  for (const wrong of [
+    { full_name: 'A' }, { full_name: 'x'.repeat(81) }, { mobile: '12345' }, { email: 'a@@b.com' }, { dob: '2020-01-01' }, { dob: '17-05-1990' }, { gender: 'x' },
+    { loan_amount: '100' }, { loan_amount: 'abc' }, { loan_purpose: 'x' }, { pan_number: 'abc' }, { account_number: '12' }, { ifsc: 'x' }, { state: 'Mars' },
+    { city: '', city_other: '' }, { address_line1: '' }, { pincode: '1' }, { guarantor2_mobile: '9876500001' }, { application_id: 'x' },
+    { undertaking_accepted: 'no' }, { mother_name: '' },
+  ]) assert.equal((await post('/api/loan', form({ ...loanForm, ...wrong }))).status, 400, JSON.stringify(wrong));
+  for (const wrong of [{ job_profile: 'CEO' }, { gender: 'पुरुष' }, { email: '' }, { whatsapp: '1' }, { aadhaar_number: '123' }, { declaration_accepted: '' }, { address: 'x'.repeat(301) }]) {
+    assert.equal((await post('/api/job', form({ ...jobForm, ...wrong }))).status, 400, JSON.stringify(wrong));
+  }
+  assert.equal((await post('/api/loan', form({ ...loanForm, website: 'spam' }))).body.ref, undefined, 'honeypot');
+  assert.equal((await post('/api/loan', form({ ...loanForm, full_name: 'x'.repeat(200_000) }))).status, 413);
+  assert.equal(rows.length, count, 'nothing refused was saved');
+  let last;
+  for (let i = 0; i < 9; i++) last = await post('/api/enquiry', '{"website":"bot"}', kEnv, { 'content-type': 'application/json', 'cf-connecting-ip': 'flood' });
+  assert.equal(last.status, 429);
+
+  // Contact form: refused without consent.
+  const enquiry = (body) => post('/api/enquiry', JSON.stringify({ name: 'राज', phone: '9876543210', amount_range: '₹5 लाख – ₹10 लाख', website: '', ...body }), kEnv, { 'content-type': 'application/json' });
+  const before = rows.length;
+  for (const consent of [undefined, false, 'true']) assert.equal((await enquiry({ consent })).status, 400, `consent ${consent}`);
+  assert.equal(rows.length, before);
+  assert.equal((await enquiry({ consent: true })).status, 200);
+  assert.equal(rows.at(-1).consent, true);
+  assert.equal((await enquiry({ consent: true, amount_range: 'x' })).status, 400);
+  assert.equal((await enquiry({ consent: true, name: 'x' })).status, 400);
+
+  // Uploads: token, type, size, one per slot, Aadhaar off by default.
+  const bytes = (head, size = 64) => { const b = new Uint8Array(size); b.set(typeof head === 'string' ? new TextEncoder().encode(head) : head); return b; };
+  const JPG = bytes([0xff, 0xd8, 0xff, 0xe0]);
+  const PDF = bytes('%PDF-1.7 test document');
+  const upload = (tok, key, data, theEnv = kEnv) => post('/api/upload', form({ token: tok, key, file: new Blob([data]) }), theEnv);
+  assert.equal((await upload('', 'pan_card', JPG)).status, 403);
+  assert.equal((await upload(token.slice(0, -2) + 'xx', 'pan_card', JPG)).status, 403, 'forged');
+  assert.equal((await upload(token.replace(lead.id, jobRow.id), 'pan_card', JPG)).status, 403, 'token is for one lead');
+  assert.equal((await upload(await uploadToken(kEnv, lead, Date.now() - 31 * 60_000), 'pan_card', JPG)).status, 403, 'expired');
+  assert.equal((await upload(token, 'job_resume', PDF)).status, 400, 'slot of the other form');
+  assert.equal((await upload(token, '../x', PDF)).status, 400);
+  assert.equal((await upload(token, 'pan_card', bytes('<html><script>'))).status, 415);
+  assert.equal((await upload(token, 'pan_card', bytes('MZ'))).status, 415);
+  assert.equal((await upload(jobToken, 'job_selfie', PDF)).status, 415, 'selfie must be a photo');
+  assert.equal((await upload(jobToken, 'job_resume', bytes([0x50, 0x4b, 3, 4]))).status, 415, 'a plain zip is not a docx');
+  assert.equal((await upload(token, 'pan_card', bytes([0xff, 0xd8, 0xff], MAX_FILE + 1))).status, 413);
+  assert.equal((await upload(token, 'pan_card', bytes([0xff, 0xd8, 0xff], MAX_FILE + 200_000))).status, 413);
+  assert.equal((await upload(token, 'aadhaar_front', JPG)).status, 403, 'Aadhaar copy is off by default');
+  assert.equal(blobs.size, 0, 'nothing refused was stored');
+  assert.equal((await upload(token, 'pan_card', JPG)).status, 200);
+  assert.equal((await upload(token, 'pan_card', JPG)).status, 409, 'one file per slot');
+  assert.equal((await upload(token, 'aadhaar_front', JPG, { ...kEnv, UPLOAD_AADHAAR: 'true' })).status, 200);
+  assert.equal((await upload(jobToken, 'job_resume', bytes([0x50, 0x4b, 3, 4, ...new TextEncoder().encode('....word/document.xml')]))).status, 200);
+  assert.ok(!Buffer.from(blobs.get(`${lead.id}/pan_card`)).subarray(13, 16).equals(Buffer.from([0xff, 0xd8, 0xff])), 'stored encrypted');
+  assert.deepEqual((await call('/api/config', 'GET', null, {}, kEnv)).body.upload_aadhaar, false);
+
+  // Admin sees numbers and documents; staff does not.
+  const signIn = async (username, password) => ({ cookie: (await call('/api/admin/login', 'POST', { username, password }, {}, kEnv)).cookie.split(';')[0] });
+  const admin = await signIn('admin', env.ADMIN_PASSWORD);
+  const made = await call('/api/admin/users', 'POST', { username: 'sonu', name: 'Sonu', role: 'staff' }, admin, kEnv);
+  const first = await call('/api/admin/login', 'POST', { username: 'sonu', password: made.body.temp_password }, {}, kEnv);
+  const changed = await call('/api/admin/password', 'POST', { current: made.body.temp_password, password: 'NayaPass2026' }, { cookie: first.cookie.split(';')[0] }, kEnv);
+  const staff = { cookie: changed.cookie.split(';')[0] };
+  const get = (path, who, theEnv = kEnv) => handle(new Request(`https://x.test/api/admin/leads/${path}`, { headers: who }), theEnv, store);
+  for (const [path, method] of [['reveal', 'POST'], ['files', 'GET'], ['files/pan_card', 'GET']]) {
+    assert.equal((await call(`/api/admin/leads/${lead.id}/${path}`, method, method === 'GET' ? null : {}, staff, kEnv)).status, 403, `staff: ${path}`);
+  }
+  assert.equal((await call(`/api/admin/leads/${lead.id}`, 'DELETE', null, staff, kEnv)).status, 403);
+  assert.equal((lead.details.history || []).length, 0);
+  const listed = (await call('/api/admin/leads', 'GET', null, staff, kEnv)).body.leads.find((l) => l.id === lead.id);
+  assert.deepEqual(listed.details.secure, { pan: true, account: true }, 'encrypted values never leave the server');
+  const noted = (await call(`/api/admin/leads/${lead.id}`, 'PATCH', { notes: 'n' }, staff, kEnv)).body.lead;
+  assert.equal(noted.details.secure.pan, true);
+  assert.equal(await unsealText(kEnv, lead.details.secure.pan, `${lead.id}:pan`), PAN, 'an edit keeps the encrypted value');
+
+  r = await call(`/api/admin/leads/${lead.id}/reveal`, 'POST', {}, admin, kEnv);
+  assert.deepEqual([r.status, r.body.pan, r.body.account], [200, PAN, ACCOUNT]);
+  assert.equal((await call(`/api/admin/leads/${lead.id}/files`, 'GET', null, admin, kEnv)).body.files.length, 2);
+  const file = await get(`${lead.id}/files/pan_card`, admin);
+  assert.equal(file.status, 200);
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), JPG);
+  assert.match(file.headers.get('content-disposition'), /^attachment; filename="SK-[0-9A-F]{8}-pan_card\.jpg"$/);
+  assert.deepEqual([file.headers.get('cache-control'), file.headers.get('x-content-type-options'), file.headers.get('content-type')], ['no-store', 'nosniff', 'image/jpeg']);
+  assert.deepEqual(lead.details.history.map((h) => h.text).slice(-2), ['पूरा पैन / खाता नंबर देखा', 'दस्तावेज़ डाउनलोड: पैन कार्ड']);
+  assert.equal(lead.details.history.at(-1).by, 'admin');
+  assert.equal((await get(`${lead.id}/files/job_resume`, admin)).status, 404);
+  assert.equal((await get(`${lead.id}/files/pan_card`, admin, { ...env, DATA_ENCRYPTION_KEY: hexEnv.DATA_ENCRYPTION_KEY })).status, 500, 'wrong key never returns bytes');
+
+  // Deleting a lead deletes its files; if that fails, the lead stays.
+  const broken = { ...store, removeFiles: async () => { throw new Error('storage down'); } };
+  assert.equal((await call(`/api/admin/leads/${lead.id}`, 'DELETE', null, admin, kEnv, broken)).status, 502);
+  assert.ok(rows.includes(lead));
+  assert.equal((await call(`/api/admin/leads/${lead.id}`, 'DELETE', null, admin, kEnv)).status, 200);
+  assert.ok(![...blobs.keys()].some((k) => k.startsWith(lead.id)));
+
+  // No key: the application is saved, full numbers and documents are not, and the reply says so.
+  for (const noKey of [env, { ...env, DATA_ENCRYPTION_KEY: 'too-short' }]) {
+    r = await post('/api/loan', form(loanForm), noKey);
+    assert.deepEqual([r.status, r.body.upload], [200, null]);
+    assert.equal(rows.at(-1).details.secure, undefined);
+    assert.ok(!JSON.stringify(rows.at(-1)).includes(PAN) && !JSON.stringify(rows.at(-1)).includes(ACCOUNT));
+    assert.equal((await upload(token, 'pan_card', JPG, noKey)).status, 503);
+  }
+  // Key set but storage missing: an honest error, nothing recorded.
+  const noBucket = { ...store, saveFile: async () => { throw new Error('Bucket not found'); } };
+  const down = await handle(new Request('https://x.test/api/upload', { method: 'POST', headers: { 'cf-connecting-ip': 'nb' }, body: form({ token: jobToken, key: 'job_pan', file: new Blob([JPG]) }) }), kEnv, noBucket);
+  assert.equal(down.status, 503);
+  console.log('Form checks, encryption, upload token, type/size and staff refusal: passed.');
 }

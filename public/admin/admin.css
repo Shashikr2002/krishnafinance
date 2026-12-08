@@ -22,9 +22,6 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .login img{display:block;margin:0 auto 10px;width:190px;height:auto}
 .login h1{font-size:1.2rem;text-align:center;margin:0 0 6px}
 .login button{width:100%;margin-top:14px}
-.login .or{text-align:center;color:#6b7280;margin:16px 0 0;font-size:.9rem}
-.login .demo-btn{background:#fff;color:#0b2a5b;border:1.5px solid #0b2a5b}
-.login .hint{font-size:.82rem;color:#6b7280;margin:8px 0 0;text-align:center}
 
 #app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
 aside{background:#071c3f;color:#fff;padding:18px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}
@@ -37,8 +34,8 @@ aside .out{margin-top:auto;border:1px solid rgba(255,255,255,.3);justify-content
 main{padding:22px;min-width:0}
 main>header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
 h1{font-size:1.45rem;margin-right:auto}
-.demo,.sheetbadge{border-radius:999px;padding:3px 12px;font-size:.82rem;font-weight:700}
-.demo{background:#fff1cc;border:1px solid #e5c15c}
+.novault,.sheetbadge{border-radius:999px;padding:3px 12px;font-size:.82rem;font-weight:700}
+.novault{background:#fff1cc;border:1px solid #e5c15c}
 .sheetbadge{background:#eceff5;color:#4b5670}
 .sheetbadge.on{background:#d9f3e6;color:#0d6b45}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}

@@ -33,6 +33,22 @@
   }), { rootMargin: '-45% 0px -50% 0px' });
   links.forEach((a) => { const s = document.querySelector(a.getAttribute('href')); if (s) spy.observe(s); });
 
+  // WhatsApp button steps aside when a form button, tick box or upload row is under it
+  const wa = document.querySelector('.wa');
+  if (wa) {
+    const controls = document.querySelectorAll('form button, form input, form select, form textarea, .upl .prev a');
+    const dodge = () => {
+      const a = wa.getBoundingClientRect();
+      wa.classList.toggle('away', [...controls].some((el) => {
+        const b = el.getBoundingClientRect();
+        return b.width > 1 && b.left < a.right + 8 && b.right > a.left - 8 && b.top < a.bottom + 8 && b.bottom > a.top - 8;
+      }));
+    };
+    addEventListener('scroll', dodge, { passive: true });
+    addEventListener('resize', dodge);
+    dodge();
+  }
+
   // reveal: section heads, cards, rows; staggered inside grids
   const groups = ['.sec-head', '.range', '.who > div', '.steps > li', '.fee-card', '.tbl-wrap', '.calc', '.card', '.safe', 'details', 'fieldset', '.undertake', '.contact-list li', 'form.enq', '.chips'];
   const show = new IntersectionObserver((es) => es.forEach((en) => {

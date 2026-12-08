@@ -75,10 +75,11 @@ Zoho Mail pehle se ho to bhi chalega: Zoho ka SPF aur Resend ka SPF ek hi TXT re
 
 Env: `EMAIL_ENABLED=true`, `RESEND_API_KEY`, `EMAIL_FROM` (jaise `SKFS Leads <leads@skfscorporate.com>`), `EMAIL_TO` (comma se kai email).
 
-## 5. Captcha (Cloudflare Turnstile, ads chalane se pehle)
+## 5. Captcha (Cloudflare Turnstile): abhi website ke forms par NAHI
 
-Cloudflare dashboard > Turnstile > site add. `public/index.html` mein `<meta name="turnstile-sitekey" content="...">` mein site key,
-env mein `TURNSTILE_SECRET`. Dono ke bina captcha band rehta hai (honeypot + rate limit chalte rehte hain).
+`TURNSTILE_SECRET` sirf `/api/lead` ko bachata hai, jise website ke forms use nahi karte. Loan, job aur contact form
+(`/api/loan`, `/api/job`, `/api/enquiry`) par captcha juda hua nahi hai; unpar sirf honeypot aur rate limit hai.
+Ads se pehle captcha chahiye to forms mein widget aur server check dono jodne honge (developer ka kaam).
 
 ## Status kahan dikhe
 Admin > सेटिंग्स mein har integration chalu/band dikhta hai; har lead ke detail mein "ऑटो सिंक" ka result (जुड़ गया / नहीं जुड़ा / बंद).

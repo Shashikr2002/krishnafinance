@@ -20,11 +20,6 @@
     <input id="password" type="password" autocomplete="current-password">
     <button type="submit">लॉगिन करें</button>
   </div>
-  <div id="demobox" hidden>
-    <p class="or" id="demo-or">या</p>
-    <button type="button" id="demologin" class="demo-btn">डेमो देखें (बिना पासवर्ड)</button>
-    <p class="hint">डेमो में सिर्फ़ नमूना डेटा दिखता है। असली लीड पासवर्ड से ही दिखती हैं।</p>
-  </div>
   <p class="err" role="alert"></p>
 </form>
 
@@ -44,7 +39,7 @@
   <main>
     <header>
       <h1 id="title">सभी लीड</h1>
-      <span id="demo" class="demo" hidden>DEMO · लोकल डेटा</span>
+      <span id="novault" class="novault" hidden>एन्क्रिप्शन KEY सेट नहीं: दस्तावेज़ और पूरे नंबर सेव नहीं हो रहे</span>
       <span id="sheetbadge" class="sheetbadge" hidden></span>
     </header>
 
@@ -139,6 +134,7 @@
   <p class="contact"><a id="dcall">कॉल करें</a> <a id="dwa" target="_blank" rel="noopener">WhatsApp</a></p>
   <div id="dloan" class="dsync" hidden></div>
   <dl id="dinfo"></dl>
+  <div id="dvault" class="dsync" hidden></div>
   <div id="dsync" class="dsync"></div>
   <label for="dstatus">स्टेटस</label>
   <select id="dstatus"></select>

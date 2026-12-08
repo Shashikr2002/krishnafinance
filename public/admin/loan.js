@@ -1,4 +1,4 @@
-// Loan money steps, used by the server and by the admin demo.
+// Loan money steps, used by the server and the admin panel.
 // Amounts and refund rules are the ones published on the website (fee table and refund policy).
 export const APP_FEE = 3500;
 export const MIN_LOAN = 300000;

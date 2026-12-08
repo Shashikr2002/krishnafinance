@@ -1,7 +1,7 @@
 // SKFS admin panel (Hindi). All lead text is written with textContent, never as HTML.
 import { xlsxBlob } from '/admin/xlsx.js';
-import { timeline, withHistory } from '/admin/history.js';
-import { APP_FEE, REASONS, MIN_LOAN, MAX_LOAN, fees, loanStep, refundRule, rupees, stage } from '/admin/loan.js';
+import { timeline } from '/admin/history.js';
+import { APP_FEE, REASONS, MIN_LOAN, MAX_LOAN, fees, refundRule, rupees, stage } from '/admin/loan.js';
 
 const $ = (s) => document.querySelector(s);
 const LOAN_STATUS = { new: 'नई', contacted: 'संपर्क हुआ', in_progress: 'प्रक्रिया में', converted: 'सफल', rejected: 'बंद / अस्वीकृत' };
@@ -26,6 +26,8 @@ const el = (tag, text, cls) => {
   return node;
 };
 const ref = (l) => `SK-${l.id.slice(0, 8).toUpperCase()}`;
+// The number the applicant is shown on the website (SK... loan, JB... job).
+const applicationNo = (l) => /आवेदन क्रमांक: (\w+)/.exec(l.details?.message || '')?.[1] || '';
 const date = (iso) => new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 const extra = (l) => (l.type === 'job' ? l.details?.role || '' : l.amount_range || '');
 let toastTimer;
@@ -40,30 +42,7 @@ function toast(text, bad = false) {
   toastTimer = setTimeout(() => (t.className = ''), 3500);
 }
 
-// Demo: add, edit and delete work on the sample list in this tab only; a page reload brings the samples back.
-let sample = null;
-function demoWrite(path, method, body) {
-  const id = path.split('/')[2];
-  if (path.endsWith('/loan')) {
-    const lead = sample.find((l) => l.id === id);
-    Object.assign(lead, loanStep(lead, body, 'demo'));
-    return { ok: true, lead };
-  }
-  if (method === 'DELETE') sample = sample.filter((l) => l.id !== id);
-  else if (method === 'PATCH') {
-    const lead = sample.find((l) => l.id === id);
-    const { extra: value, ...rest } = body;
-    if (value !== undefined) rest.details = { ...lead.details, [lead.type === 'job' ? 'role' : 'purpose']: value };
-    Object.assign(lead, withHistory(lead, rest, 'demo'));
-  } else {
-    const { message, ...rest } = body;
-    sample.unshift({ ...rest, id: crypto.randomUUID(), status: 'new', details: { message }, source: 'admin', created_at: new Date().toISOString() });
-  }
-  return { ok: true };
-}
-
 async function api(path, method = 'GET', body, background = false) {
-  if (me.demo && method !== 'GET' && /^\/leads(\/[^/]+(\/loan)?)?$/.test(path)) return demoWrite(path, method, body);
   const headers = body ? { 'Content-Type': 'application/json' } : {};
   if (background) headers['x-background'] = '1'; // auto refresh: does not keep an idle session alive
   const res = await fetch(`/api/admin${path}`, {
@@ -78,7 +57,7 @@ async function api(path, method = 'GET', body, background = false) {
   return data;
 }
 
-let me = { password_login: true, demo_login: false };
+let me = {};
 
 function showLogin() {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
@@ -87,16 +66,13 @@ function showLogin() {
   $('#dashview').replaceChildren();
   $('#app').hidden = true;
   $('#login').hidden = false;
-  $('#pwbox').hidden = !me.password_login;
-  $('#demobox').hidden = !me.demo_login;
-  $('#demo-or').hidden = !me.password_login;
-  (me.password_login ? $('#username') : $('#demologin')).focus();
+  $('#username').focus();
 }
 
 // Signed-in person: name in the sidebar, admin-only controls hidden for staff.
 let user = null;
 function applyUser(u) {
-  user = u || { name: 'डेमो', role: 'admin', username: 'demo' };
+  user = u;
   const admin = user.role === 'admin';
   $('#whoname').textContent = user.name || user.username;
   $('#whorole').textContent = `${user.username} · ${ROLE[user.role] || ''}`;
@@ -111,10 +87,9 @@ function applyUser(u) {
 let lastActive = Date.now();
 ['click', 'keydown', 'pointermove', 'scroll', 'touchstart'].forEach((ev) => addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true }));
 setInterval(async () => {
-  if ($('#app').hidden || me.demo || !me.idle_minutes) return;
+  if ($('#app').hidden || !me.idle_minutes) return;
   if (Date.now() - lastActive > me.idle_minutes * 60_000) {
     await api('/logout', 'POST', {}).catch(() => {});
-    sessionStorage.setItem('skfs-out', '1');
     showLogin();
     $('#login .err').textContent = `${me.idle_minutes} मिनट कुछ न करने पर आप अपने आप लॉगआउट हो गए। दोबारा लॉगिन करें।`;
   }
@@ -122,13 +97,11 @@ setInterval(async () => {
 
 async function load(background = false) {
   const [list, st] = await Promise.all([api('/leads', 'GET', undefined, background), api('/status', 'GET', undefined, background)]);
-  if (st.sample) sample ||= list.leads;
-  leads = st.sample ? sample : list.leads;
+  leads = list.leads;
   status = st;
   $('#login').hidden = true;
   $('#app').hidden = false;
-  $('#demo').hidden = !st.demo;
-  $('#demo').textContent = st.sample ? 'डेमो · नमूना डेटा (बदलाव रीलोड पर हट जाते हैं)' : 'DEMO · लोकल डेटा';
+  $('#novault').hidden = st.encryption !== false;
   const badge = $('#sheetbadge');
   badge.hidden = false;
   badge.textContent = st.integrations.sheet ? 'Google Sheet: चालू' : 'Google Sheet: बंद';
@@ -147,7 +120,7 @@ function filtered() {
       (view === 'all' || l.type === view) &&
       (!st || l.status === st) &&
       (!since || new Date(l.created_at) >= since) &&
-      (!q || `${l.name} ${l.phone} ${l.city} ${l.state || ''} ${ref(l)}`.toLowerCase().includes(q)),
+      (!q || `${l.name} ${l.phone} ${l.city} ${l.state || ''} ${ref(l)} ${applicationNo(l)}`.toLowerCase().includes(q)),
   );
 }
 
@@ -420,6 +393,61 @@ function loanBox(lead) {
   }
 }
 
+// Full numbers and documents (admin only). The server writes every look into the history.
+function vaultBox(lead) {
+  const box = $('#dvault');
+  box.replaceChildren();
+  box.hidden = user?.role !== 'admin' || !lead.details?.secure;
+  if (box.hidden) return;
+  const show = el('button', 'पूरा पैन / खाता नंबर देखें', 'ghost');
+  show.type = 'button';
+  const dl = el('dl');
+  const docs = el('ul');
+  box.append(el('b', 'सुरक्षित जानकारी (एन्क्रिप्टेड)'), show, dl, docs);
+
+  show.onclick = async () => {
+    try {
+      const r = await api(`/leads/${lead.id}/reveal`, 'POST', {});
+      if (current !== lead) return;
+      const rows = [['पैन', r.pan], ['खाता संख्या', r.account]].filter(([, v]) => v);
+      dl.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', k), el('dd', v, 'mono')]));
+      show.hidden = true;
+      lead.details = r.lead.details;
+      historyBox(lead);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  const save = async (file) => {
+    try {
+      const res = await fetch(`/api/admin/leads/${lead.id}/files/${file.key}`);
+      if (res.status === 401) showLogin();
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).msg || 'डाउनलोड नहीं हुआ।');
+      download(await res.blob(), /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || file.key);
+      const fresh = (await api('/leads')).leads.find((l) => l.id === lead.id);
+      if (fresh && current === lead) {
+        lead.details = fresh.details;
+        historyBox(lead);
+      }
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  api(`/leads/${lead.id}/files`)
+    .then(({ files }) => {
+      if (!files.length) return docs.append(el('li', 'कोई दस्तावेज़ अपलोड नहीं हुआ।'));
+      docs.append(...files.map((file) => {
+        const li = el('li');
+        const get = el('button', 'डाउनलोड', 'ghost');
+        get.type = 'button';
+        get.onclick = () => save(file);
+        li.append(el('span', `${file.label} (${Math.max(1, Math.round(file.size / 1024))} KB)`), get);
+        return li;
+      }));
+    })
+    .catch((e) => docs.append(el('li', e.message)));
+}
+
 function historyBox(lead) {
   const ul = el('ul', null, 'timeline');
   ul.append(
@@ -445,6 +473,7 @@ function open(lead) {
   ].filter(([, v]) => v);
   $('#dinfo').replaceChildren(...info.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
   loanBox(lead);
+  vaultBox(lead);
   syncBox(lead);
   historyBox(lead);
   $('#dstatus').replaceChildren(...Object.entries(statusFor(lead.type)).map(([v, label]) => new Option(label, v)));
@@ -461,11 +490,11 @@ const exportRows = () =>
     l.amount_range, l.details?.purpose, l.details?.role, l.details?.experience, l.details?.message, statusFor(l.type)[l.status] || STATUS[l.status], l.notes,
     l.source, SYNC[l.sync?.sheet] || '', stage(l.details?.loan), l.details?.loan?.approved?.amount, l.details?.loan?.approved?.total, l.details?.loan?.cancelled?.refund,
   ]);
-function download(blob, ext) {
+function download(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = el('a');
   a.href = url;
-  a.download = `skfs-leads-${new Date().toISOString().slice(0, 10)}.${ext}`;
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
@@ -477,13 +506,14 @@ const cell = (v) => {
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;
 };
+const exportName = (ext) => `skfs-leads-${new Date().toISOString().slice(0, 10)}.${ext}`;
 $('#csv').onclick = () => {
   const csv = [HEAD, ...exportRows()].map((r) => r.map(cell).join(',')).join('\r\n');
-  download(new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }), 'csv');
+  download(new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }), exportName('csv'));
   toast('CSV डाउनलोड हो गई।');
 };
 $('#xlsx').onclick = () => {
-  download(xlsxBlob('Leads', [HEAD, ...exportRows()]), 'xlsx');
+  download(xlsxBlob('Leads', [HEAD, ...exportRows()]), exportName('xlsx'));
   toast('Excel फ़ाइल डाउनलोड हो गई।');
 };
 
@@ -546,17 +576,6 @@ function statusFilter() {
 }
 statusFilter();
 
-$('#demologin').onclick = async () => {
-  const err = $('#login .err');
-  err.textContent = '';
-  try {
-    sessionStorage.removeItem('skfs-out');
-    await openDemo();
-  } catch (error) {
-    err.textContent = error.message;
-  }
-};
-
 $('#login').onsubmit = async (e) => {
   e.preventDefault();
   const err = $('#login .err');
@@ -568,8 +587,7 @@ $('#login').onsubmit = async (e) => {
   try {
     const r = await api('/login', 'POST', { username: $('#username').value.trim(), password: $('#password').value });
     $('#password').value = '';
-    sessionStorage.removeItem('skfs-out');
-    me = { ...me, signed: true, demo: false, user: r.user };
+    me = { ...me, signed: true, user: r.user };
     lastActive = Date.now();
     await load();
   } catch (error) {
@@ -579,16 +597,8 @@ $('#login').onsubmit = async (e) => {
 
 $('#logout').onclick = async () => {
   await api('/logout', 'POST', {}).catch(() => {});
-  sessionStorage.setItem('skfs-out', '1'); // after logout, show the login page instead of reopening the demo
   showLogin();
 };
-
-// Demo mode (ADMIN_DEMO=true): the panel opens straight away with sample data, no password.
-async function openDemo() {
-  await api('/demo', 'POST', {});
-  me = { ...me, signed: true, demo: true, user: null };
-  return load();
-}
 
 document.querySelectorAll('[data-view]').forEach((button) => {
   button.onclick = () => {
@@ -638,6 +648,8 @@ async function removeLead(lead) {
   }
 }
 $('#delete').onclick = () => removeLead(current);
+// Full numbers do not stay on the page after the lead is closed.
+$('#detail').addEventListener('close', () => $('#dvault').replaceChildren());
 
 // One form for a new lead and for editing a saved one.
 let editing = null;
@@ -697,7 +709,6 @@ function askPassword(forced = false) {
 }
 $('#pwdialog').addEventListener('cancel', (e) => { if ($('#pwdialog').dataset.forced) e.preventDefault(); });
 $('#pwbtn').onclick = () => {
-  if (me.demo) return toast('डेमो में पासवर्ड नहीं बदलता।', true);
   if (user?.owner) return toast('मालिक का पासवर्ड सर्वर सेटिंग (ADMIN_PASSWORD) से बदलता है।', true);
   askPassword(false);
 };
@@ -792,9 +803,7 @@ $('#copytemp').onclick = () => navigator.clipboard?.writeText($('#temppw').textC
 api('/me')
   .then((r) => {
     me = r;
-    if (r.signed) return load();
-    if (r.demo_login && !sessionStorage.getItem('skfs-out')) return openDemo();
-    return showLogin();
+    return r.signed ? load() : showLogin();
   })
   .catch((e) => {
     showLogin();
