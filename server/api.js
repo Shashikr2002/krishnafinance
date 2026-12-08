@@ -19,6 +19,7 @@
 import { supabaseStore } from './store.js';
 import { demoLeads, demoOn } from './demo.js';
 import { loanStep } from '../public/admin/loan.js';
+import { withHistory } from '../public/admin/history.js';
 import { enabled, leadRef, runIntegrations, sheetLink, sheetRow } from './integrations.js';
 import { SHEET_HEADERS, SHEET_KEYS, checkSheet, serviceAccount, sheetId } from './google-sheets.js';
 
@@ -639,7 +640,7 @@ async function route(request, env, store, ctx, state) {
           patch.status = body.status;
         }
         if (body.notes !== undefined) patch.notes = String(body.notes).slice(0, 2000);
-        const lead = await db().update(id, patch);
+        const lead = await db().update(id, withHistory(current, patch, who.user.username));
         if (!lead) throw new HttpError(404, 'लीड नहीं मिली।');
         return json(200, { ok: true, lead });
       }

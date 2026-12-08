@@ -31,6 +31,7 @@
 <div id="app" hidden>
   <aside>
     <strong><img src="/img/logo-400.webp" alt="" width="400" height="199"><span>एडमिन पैनल</span></strong>
+    <button data-view="dash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>डैशबोर्ड</button>
     <button data-view="all" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/></svg>सभी लीड</button>
     <button data-view="loan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V10l7-6 7 6v11"/></svg>लोन पूछताछ</button>
     <button data-view="job"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>नौकरी आवेदन</button>
@@ -68,6 +69,8 @@
       </table></div>
       <div class="pager"><button id="prev" class="ghost">पिछला</button><span id="page"></span><button id="next" class="ghost">अगला</button></div>
     </section>
+
+    <section id="dashview" hidden></section>
 
     <section id="usersview" hidden>
       <div class="panel">
@@ -141,6 +144,7 @@
   <select id="dstatus"></select>
   <label for="dnotes">नोट्स</label>
   <textarea id="dnotes" rows="4" maxlength="2000" placeholder="जैसे: 12 दिसंबर को दोबारा कॉल करना है"></textarea>
+  <div id="dhistory" class="dsync"></div>
   <div class="actions"><button id="delete" class="danger">हटाएँ</button><button id="save">सेव करें</button></div>
 </dialog>
 

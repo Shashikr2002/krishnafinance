@@ -1,5 +1,6 @@
 // SKFS admin panel (Hindi). All lead text is written with textContent, never as HTML.
 import { xlsxBlob } from '/admin/xlsx.js';
+import { timeline, withHistory } from '/admin/history.js';
 import { APP_FEE, REASONS, MIN_LOAN, MAX_LOAN, fees, loanStep, refundRule, rupees, stage } from '/admin/loan.js';
 
 const $ = (s) => document.querySelector(s);
@@ -52,8 +53,8 @@ function demoWrite(path, method, body) {
   else if (method === 'PATCH') {
     const lead = sample.find((l) => l.id === id);
     const { extra: value, ...rest } = body;
-    Object.assign(lead, rest);
-    if (value !== undefined) lead.details = { ...lead.details, [lead.type === 'job' ? 'role' : 'purpose']: value };
+    if (value !== undefined) rest.details = { ...lead.details, [lead.type === 'job' ? 'role' : 'purpose']: value };
+    Object.assign(lead, withHistory(lead, rest, 'demo'));
   } else {
     const { message, ...rest } = body;
     sample.unshift({ ...rest, id: crypto.randomUUID(), status: 'new', details: { message }, source: 'admin', created_at: new Date().toISOString() });
@@ -83,6 +84,7 @@ function showLogin() {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   leads = [];
   $('#rows').replaceChildren();
+  $('#dashview').replaceChildren();
   $('#app').hidden = true;
   $('#login').hidden = false;
   $('#pwbox').hidden = !me.password_login;
@@ -149,8 +151,79 @@ function filtered() {
   );
 }
 
+// Show the lead list filtered to what was clicked on the dashboard.
+function jump(type, st = '', days = '') {
+  $('#search').value = '';
+  $('#range').value = days;
+  document.querySelector(`[data-view="${type}"]`).click();
+  $('#status').value = st;
+  render();
+}
+
+function renderDash() {
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const within = (l, days) => new Date(l.created_at) >= midnight - (days - 1) * 864e5;
+  const row = (label, value, go) => {
+    const node = el(go ? 'button' : 'div', null, 'count');
+    node.append(el('span', label), el('b', value));
+    if (go) node.onclick = go;
+    return node;
+  };
+  const panel = (title, ...rows) => {
+    const node = el('div', null, 'panel');
+    node.append(el('h2', title), ...rows);
+    return node;
+  };
+  const byStatus = (type, title, labels) => {
+    const list = leads.filter((l) => l.type === type);
+    return panel(`${title} (${list.length})`, ...Object.entries(labels).map(([v, label]) => row(label, list.filter((l) => l.status === v).length, () => jump(type, v))));
+  };
+
+  const days = [...Array(7)].map((_, i) => {
+    const day = new Date(midnight - (6 - i) * 864e5);
+    return [day.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }), leads.filter((l) => new Date(l.created_at).toDateString() === day.toDateString()).length];
+  });
+  const top = Math.max(1, ...days.map(([, n]) => n));
+  const bars = days.map(([label, n]) => {
+    const node = el('div', null, 'bar');
+    const track = el('span');
+    const fill = el('i');
+    fill.style.width = `${(n / top) * 100}%`;
+    track.append(fill);
+    node.append(el('span', label), track, el('b', n));
+    return node;
+  });
+
+  const panels = [
+    panel('नई पूछताछ',
+      row('आज', leads.filter((l) => within(l, 1)).length, () => jump('all', '', '1')),
+      row('पिछले 7 दिन', leads.filter((l) => within(l, 7)).length, () => jump('all', '', '7')),
+      row('पिछले 30 दिन', leads.filter((l) => within(l, 30)).length, () => jump('all', '', '30')),
+      row('कुल', leads.length, () => jump('all'))),
+    panel('रोज़ का हिसाब (7 दिन)', ...bars),
+    byStatus('loan', 'लोन', LOAN_STATUS),
+    byStatus('job', 'नौकरी', JOB_STATUS),
+  ];
+  if (user?.role === 'admin') {
+    const loans = leads.map((l) => l.details?.loan).filter(Boolean);
+    const total = (list, pick) => rupees(list.reduce((sum, x) => sum + pick(x), 0));
+    const line = (label, list, pick) => row(`${label} (${list.length})`, total(list, pick));
+    panels.push(panel('लोन का पैसा',
+      line('आवेदन शुल्क मिला', loans.filter((x) => x.app_fee), () => APP_FEE),
+      line('स्वीकृत लोन', loans.filter((x) => x.approved && !x.cancelled), (x) => x.approved.amount),
+      line('प्रोसेसिंग फीस बाकी', loans.filter((x) => x.approved && !x.proc_fee && !x.cancelled), (x) => x.approved.total),
+      line('प्रोसेसिंग फीस मिली', loans.filter((x) => x.proc_fee), (x) => x.approved.total),
+      line('रिफंड बाकी', loans.filter((x) => x.cancelled?.refund && !x.refunded), (x) => x.cancelled.refund),
+      line('रिफंड भेजा', loans.filter((x) => x.refunded), (x) => x.cancelled.refund)));
+  }
+  const grid = el('div', null, 'cols');
+  grid.append(...panels);
+  $('#dashview').replaceChildren(grid);
+}
+
 function render() {
   if (view === 'settings') return;
+  if (view === 'dash') return renderDash();
   const scope = leads.filter((l) => view === 'all' || l.type === view);
   const today = new Date().toDateString();
   const cards = [
@@ -339,17 +412,24 @@ function loanBox(lead) {
     box.append(toggle);
   } else if (admin && loan.cancelled?.refund && !loan.refunded) utrStep(`रिफंड ${rupees(loan.cancelled.refund)} भेज दिया`, 'refunded');
 
-  if (loan.log?.length) {
-    const ul = el('ul', null, 'log');
-    ul.append(...loan.log.map((x) => el('li', `${date(x.at)} · ${x.by} · ${x.text}`)));
-    box.append(ul);
-  }
   if (admin && loan.stack?.length) {
     const undo = el('button', 'पिछला कदम वापस लें', 'ghost');
     undo.type = 'button';
     undo.onclick = () => confirm('आख़िरी कदम वापस लेना है?') && send({ action: 'undo' });
     box.append(undo);
   }
+}
+
+function historyBox(lead) {
+  const ul = el('ul', null, 'timeline');
+  ul.append(
+    ...timeline(lead).map((x) => {
+      const li = el('li', x.text);
+      li.append(el('small', `${date(x.at)} · ${x.by}`));
+      return li;
+    }),
+  );
+  $('#dhistory').replaceChildren(el('b', 'इतिहास'), ul);
 }
 
 function open(lead) {
@@ -366,6 +446,7 @@ function open(lead) {
   $('#dinfo').replaceChildren(...info.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
   loanBox(lead);
   syncBox(lead);
+  historyBox(lead);
   $('#dstatus').replaceChildren(...Object.entries(statusFor(lead.type)).map(([v, label]) => new Option(label, v)));
   $('#dstatus').value = lead.status;
   $('#dnotes').value = lead.notes || '';
@@ -515,7 +596,8 @@ document.querySelectorAll('[data-view]').forEach((button) => {
     page = 0;
     document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b === button));
     $('#title').textContent = button.textContent;
-    $('#leadsview').hidden = ['settings', 'users'].includes(view);
+    $('#leadsview').hidden = ['settings', 'users', 'dash'].includes(view);
+    $('#dashview').hidden = view !== 'dash';
     $('#settingsview').hidden = view !== 'settings';
     $('#usersview').hidden = view !== 'users';
     statusFilter();

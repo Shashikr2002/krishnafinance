@@ -82,6 +82,15 @@ const edited = (await call(`/api/admin/leads/${id}`, 'PATCH', { name: 'Badla Naa
 assert.deepEqual([edited.name, edited.phone, edited.city, edited.details.purpose, edited.status], ['Badla Naam', '9876511111', 'Agra', 'शिक्षा', 'contacted']);
 assert.equal((await call(`/api/admin/leads/${id}`, 'PATCH', { phone: '123' }, auth)).status, 400);
 {
+  const history = edited.details.history;
+  assert.equal(history.length, 2, 'status+note, then the field edit');
+  assert.match(history[0].text, /स्टेटस: नई → संपर्क हुआ · नोट: called/);
+  assert.match(history[1].text, /मोबाइल: \d{10} → 9876511111/);
+  assert.equal(history[1].by, 'admin');
+  const same = (await call(`/api/admin/leads/${id}`, 'PATCH', { name: 'Badla Naam', notes: 'called' }, auth)).body.lead;
+  assert.equal(same.details.history.length, 2, 'no line when nothing changed');
+}
+{
   const step = (body) => call(`/api/admin/leads/${id}/loan`, 'POST', body, auth);
   assert.equal((await step({ action: 'approve', amount: 1000000 })).status, 400, 'application fee comes first');
   assert.equal((await step({ action: 'app_fee', utr: '12' })).status, 400);

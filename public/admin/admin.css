@@ -137,3 +137,15 @@ aside .who+.out{margin-top:6px}
 #dloan .log li{display:list-item}
 #dloan{margin-bottom:12px}
 #dinfo dd{white-space:pre-line}
+#dhistory{margin-top:14px}
+.timeline{list-style:none;margin:8px 0 0 6px;border-left:2px solid #cdd4e1}
+.timeline li{display:block!important;position:relative;padding:0 0 10px 14px!important;overflow-wrap:anywhere}
+.timeline li::before{content:"";position:absolute;left:-6px;top:6px;width:10px;height:10px;border-radius:50%;background:#f6a21a}
+.timeline small{display:block;color:#5a667d}
+#dashview h2{font-size:1.05rem;margin:4px 0 10px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.cols .panel{max-width:none;margin:0}
+.count{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;background:none;color:inherit;border-radius:0;border-bottom:1px solid #eef0f5;padding:8px 0;font-weight:500;text-align:left}
+div.count b,button.count b{white-space:nowrap}
+.bar{display:grid;grid-template-columns:70px 1fr 30px;gap:8px;align-items:center;padding:4px 0;font-size:.88rem}
+.bar i{display:block;height:10px;border-radius:6px;background:#0b2a5b;min-width:2px}
