@@ -78,6 +78,29 @@ assert.equal(r.body.leads.length, 2);
 const id = rows[0].id;
 assert.equal((await call(`/api/admin/leads/${id}`, 'PATCH', { status: 'contacted', notes: 'called' }, auth)).body.lead.status, 'contacted');
 assert.equal((await call(`/api/admin/leads/${id}`, 'PATCH', { status: 'hacked' }, auth)).status, 400);
+const edited = (await call(`/api/admin/leads/${id}`, 'PATCH', { name: 'Badla Naam', phone: '+91 98765 11111', city: 'Agra', extra: 'शिक्षा' }, auth)).body.lead;
+assert.deepEqual([edited.name, edited.phone, edited.city, edited.details.purpose, edited.status], ['Badla Naam', '9876511111', 'Agra', 'शिक्षा', 'contacted']);
+assert.equal((await call(`/api/admin/leads/${id}`, 'PATCH', { phone: '123' }, auth)).status, 400);
+{
+  const step = (body) => call(`/api/admin/leads/${id}/loan`, 'POST', body, auth);
+  assert.equal((await step({ action: 'approve', amount: 1000000 })).status, 400, 'application fee comes first');
+  assert.equal((await step({ action: 'app_fee', utr: '12' })).status, 400);
+  assert.equal((await step({ action: 'app_fee', utr: '412345678901' })).status, 200);
+  assert.equal((await step({ action: 'approve', amount: 100 })).status, 400);
+  let loan = (await step({ action: 'approve', amount: 1000000 })).body.lead.details.loan;
+  assert.deepEqual([loan.approved.fee, loan.approved.gst, loan.approved.total], [30000, 5400, 35400]);
+  assert.equal((await step({ action: 'proc_fee', utr: '512345678901' })).body.lead.status, 'converted');
+  const cancelled = (await step({ action: 'cancel', reason: 'guarantor', refund: 99999 })).body.lead;
+  assert.equal(cancelled.details.loan.cancelled.refund, 9000, '30% of the processing fee, as published');
+  assert.equal(cancelled.status, 'rejected');
+  assert.equal((await step({ action: 'refunded', utr: '612345678901' })).status, 200);
+  assert.equal((await step({ action: 'undo' })).status, 200);
+  const back = (await step({ action: 'undo' })).body.lead;
+  assert.deepEqual([back.status, back.details.loan.cancelled, back.details.loan.log.length], ['converted', undefined, 7]);
+  assert.equal((await step({ action: 'cancel', reason: 'other' })).status, 400, 'other needs a note');
+  assert.equal((await step({ action: 'cancel', reason: 'other', note: 'test', refund: 999999 })).status, 400);
+  assert.equal((await call(`/api/admin/leads/${id}/loan`, 'POST', { action: 'undo' }, {})).status, 401);
+}
 assert.equal((await call(`/api/admin/leads/${randomUUID()}`, 'PATCH', { notes: 'x' }, auth)).status, 404);
 assert.equal((await call('/api/admin/leads', 'POST', { name: 'Walk In', phone: '9876500000' }, auth)).status, 200);
 assert.equal((await call(`/api/admin/leads/${id}`, 'DELETE', null, auth)).status, 200);
@@ -307,6 +330,7 @@ console.log('All API tests passed.');
   // staff limits
   const someId = rows[0].id;
   assert.equal((await call(`/api/admin/leads/${someId}`, 'DELETE', null, staff, uEnv)).status, 403);
+  assert.equal((await call(`/api/admin/leads/${someId}/loan`, 'POST', { action: 'undo' }, staff, uEnv)).status, 403, 'staff cannot do money steps');
   assert.equal((await call('/api/admin/users', 'GET', null, staff, uEnv)).status, 403);
   assert.equal((await call('/api/admin/settings', 'GET', null, staff, uEnv)).status, 403);
   assert.equal((await call(`/api/admin/leads/${someId}`, 'PATCH', { notes: 'staff note' }, staff, uEnv)).status, 200);

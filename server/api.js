@@ -6,9 +6,10 @@
 // POST   /api/admin/logout
 // GET    /api/admin/leads       list
 // POST   /api/admin/leads       add a lead by hand
-// PATCH  /api/admin/leads/:id   { status?, notes? }
+// PATCH  /api/admin/leads/:id   { status?, notes?, name?, phone?, email?, city?, state?, amount_range?, extra? }
 // DELETE /api/admin/leads/:id
 // POST   /api/admin/leads/:id/sync   run Google Sheet / integrations again
+// POST   /api/admin/leads/:id/loan   { action } admin only: fee checks, approve, cancel, refund
 // GET    /api/admin/status        which integrations are switched on
 // GET/PUT /api/admin/settings     Google Sheet link;  POST /api/admin/settings/test
 // GET    /api/sheet-feed.csv?key= live CSV for Google Sheets =IMPORTDATA (only if SHEET_FEED_KEY is set)
@@ -17,6 +18,7 @@
 
 import { supabaseStore } from './store.js';
 import { demoLeads, demoOn } from './demo.js';
+import { loanStep } from '../public/admin/loan.js';
 import { enabled, leadRef, runIntegrations, sheetLink, sheetRow } from './integrations.js';
 import { SHEET_HEADERS, SHEET_KEYS, checkSheet, serviceAccount, sheetId } from './google-sheets.js';
 
@@ -108,6 +110,27 @@ export function toLead(body, source = 'website') {
   details.message = clean(body.message, 500);
 
   return { type, name, phone, email, city, state, amount_range: amountRange, details, consent: source === 'website', source };
+}
+
+// Admin edits to a saved lead. "extra" is the job post for a job, the purpose for a loan.
+function leadEdits(body, lead) {
+  const patch = {};
+  const has = (k) => body[k] !== undefined;
+  if (has('name')) {
+    patch.name = clean(body.name, 80);
+    if (patch.name.length < 2) throw new HttpError(400, 'कृपया अपना पूरा नाम लिखें।');
+  }
+  if (has('phone')) {
+    patch.phone = clean(body.phone, 20).replace(/[\s-]/g, '').replace(/^(\+91|91(?=\d{10}$)|0(?=\d{10}$))/, '');
+    if (!/^[6-9]\d{9}$/.test(patch.phone)) throw new HttpError(400, 'कृपया 10 अंकों का सही मोबाइल नंबर लिखें।');
+  }
+  if (has('email')) {
+    patch.email = clean(body.email, 120);
+    if (patch.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(patch.email)) throw new HttpError(400, 'ईमेल सही नहीं है।');
+  }
+  for (const [k, max] of [['city', 60], ['state', 60], ['amount_range', 40]]) if (has(k)) patch[k] = clean(body[k], max);
+  if (has('extra')) patch.details = { ...lead.details, [lead.type === 'job' ? 'role' : 'purpose']: clean(body.extra, 60) };
+  return patch;
 }
 
 // Full application forms (multipart). Text is stored; ID and bank numbers only as the last 4 digits,
@@ -572,7 +595,7 @@ async function route(request, env, store, ctx, state) {
       throw new HttpError(405, 'यह अनुरोध मान्य नहीं है।');
     }
 
-    const route = /^\/api\/admin\/leads(?:\/([0-9a-f-]{36})(\/sync)?)?$/.exec(path);
+    const route = /^\/api\/admin\/leads(?:\/([0-9a-f-]{36})(\/sync|\/loan)?)?$/.exec(path);
     if (route) {
       const who = await requireAdmin();
       if (who.demo) {
@@ -580,6 +603,20 @@ async function route(request, env, store, ctx, state) {
         return json(200, { ok: true, leads: demoLeads() });
       }
       const id = route[1];
+      if (id && route[2] === '/loan') {
+        if (method !== 'POST') throw new HttpError(405, 'यह अनुरोध मान्य नहीं है।');
+        if (who.role !== 'admin') throw forbidden('पैसे से जुड़े कदम सिर्फ़ एडमिन कर सकता है।');
+        const body = await readJson(request);
+        const current = (await db().list()).find((l) => l.id === id);
+        if (!current) throw new HttpError(404, 'लीड नहीं मिली।');
+        let patch;
+        try {
+          patch = loanStep(current, body, who.user.username);
+        } catch (err) {
+          throw new HttpError(400, err.message);
+        }
+        return json(200, { ok: true, lead: await db().update(id, patch) });
+      }
       if (id && route[2]) {
         if (method !== 'POST') throw new HttpError(405, 'यह अनुरोध मान्य नहीं है।');
         const lead = (await db().list()).find((l) => l.id === id);
@@ -594,11 +631,11 @@ async function route(request, env, store, ctx, state) {
       }
       if (id && method === 'PATCH') {
         const body = await readJson(request);
-        const patch = {};
+        const current = (await db().list()).find((l) => l.id === id);
+        if (!current) throw new HttpError(404, 'लीड नहीं मिली।');
+        const patch = leadEdits(body, current);
         if (body.status !== undefined) {
-          const lead = (await db().list()).find((l) => l.id === id);
-          if (!lead) throw new HttpError(404, 'लीड नहीं मिली।');
-          if (!(lead.type === 'job' ? JOB_STATUSES : STATUSES).includes(body.status)) throw new HttpError(400, 'स्टेटस सही नहीं है।');
+          if (!(current.type === 'job' ? JOB_STATUSES : STATUSES).includes(body.status)) throw new HttpError(400, 'स्टेटस सही नहीं है।');
           patch.status = body.status;
         }
         if (body.notes !== undefined) patch.notes = String(body.notes).slice(0, 2000);

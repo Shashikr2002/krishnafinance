@@ -63,7 +63,7 @@
       </div>
       <p id="note" role="status"></p>
       <div class="table"><table>
-        <thead><tr><th>तारीख</th><th>क्रमांक</th><th>नाम</th><th>मोबाइल</th><th>शहर / राज्य</th><th>प्रकार</th><th>राशि / पद</th><th>स्टेटस</th><th>Sheet</th></tr></thead>
+        <thead><tr><th>तारीख</th><th>क्रमांक</th><th>नाम</th><th>मोबाइल</th><th>शहर / राज्य</th><th>प्रकार</th><th>राशि / पद</th><th>स्टेटस</th><th>Sheet</th><th>काम</th></tr></thead>
         <tbody id="rows"></tbody>
       </table></div>
       <div class="pager"><button id="prev" class="ghost">पिछला</button><span id="page"></span><button id="next" class="ghost">अगला</button></div>
@@ -134,6 +134,7 @@
   <form method="dialog" class="x"><button class="ghost" aria-label="बंद करें">✕</button></form>
   <h2 id="dname"></h2>
   <p class="contact"><a id="dcall">कॉल करें</a> <a id="dwa" target="_blank" rel="noopener">WhatsApp</a></p>
+  <div id="dloan" class="dsync" hidden></div>
   <dl id="dinfo"></dl>
   <div id="dsync" class="dsync"></div>
   <label for="dstatus">स्टेटस</label>
@@ -148,9 +149,12 @@
     <h2 id="addtitle">नई लीड जोड़ें</h2>
     <label>नाम *<input name="name" required maxlength="80"></label>
     <label>मोबाइल *<input name="phone" required maxlength="14" inputmode="numeric"></label>
+    <label class="editonly">ईमेल<input name="email" type="email" maxlength="120"></label>
     <label>शहर<input name="city" maxlength="60"></label>
-    <label>लोन राशि<select name="amount_range"><option value="">—</option><option>₹3 – 5 लाख</option><option>₹5 – 10 लाख</option><option>₹10 – 25 लाख</option><option>₹25 – 50 लाख</option><option>अभी तय नहीं</option></select></label>
-    <label>संदेश / नोट<input name="message" maxlength="500"></label>
+    <label class="editonly">राज्य<input name="state" maxlength="60"></label>
+    <label class="editonly"><span id="extralabel">उद्देश्य</span><input name="extra" maxlength="60"></label>
+    <label id="amountfield">लोन राशि<select name="amount_range"><option value="">—</option><option>₹3 – 5 लाख</option><option>₹5 – 10 लाख</option><option>₹10 – 25 लाख</option><option>₹25 – 50 लाख</option><option>अभी तय नहीं</option></select></label>
+    <label id="messagefield">संदेश / नोट<input name="message" maxlength="500"></label>
     <p class="err" role="alert"></p>
     <div class="actions"><button type="button" class="ghost" id="cancel">रद्द करें</button><button type="submit">सेव करें</button></div>
   </form>

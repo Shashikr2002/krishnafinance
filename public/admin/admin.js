@@ -1,5 +1,6 @@
 // SKFS admin panel (Hindi). All lead text is written with textContent, never as HTML.
 import { xlsxBlob } from '/admin/xlsx.js';
+import { APP_FEE, REASONS, MIN_LOAN, MAX_LOAN, fees, loanStep, refundRule, rupees, stage } from '/admin/loan.js';
 
 const $ = (s) => document.querySelector(s);
 const LOAN_STATUS = { new: 'नई', contacted: 'संपर्क हुआ', in_progress: 'प्रक्रिया में', converted: 'सफल', rejected: 'बंद / अस्वीकृत' };
@@ -38,7 +39,30 @@ function toast(text, bad = false) {
   toastTimer = setTimeout(() => (t.className = ''), 3500);
 }
 
+// Demo: add, edit and delete work on the sample list in this tab only; a page reload brings the samples back.
+let sample = null;
+function demoWrite(path, method, body) {
+  const id = path.split('/')[2];
+  if (path.endsWith('/loan')) {
+    const lead = sample.find((l) => l.id === id);
+    Object.assign(lead, loanStep(lead, body, 'demo'));
+    return { ok: true, lead };
+  }
+  if (method === 'DELETE') sample = sample.filter((l) => l.id !== id);
+  else if (method === 'PATCH') {
+    const lead = sample.find((l) => l.id === id);
+    const { extra: value, ...rest } = body;
+    Object.assign(lead, rest);
+    if (value !== undefined) lead.details = { ...lead.details, [lead.type === 'job' ? 'role' : 'purpose']: value };
+  } else {
+    const { message, ...rest } = body;
+    sample.unshift({ ...rest, id: crypto.randomUUID(), status: 'new', details: { message }, source: 'admin', created_at: new Date().toISOString() });
+  }
+  return { ok: true };
+}
+
 async function api(path, method = 'GET', body, background = false) {
+  if (me.demo && method !== 'GET' && /^\/leads(\/[^/]+(\/loan)?)?$/.test(path)) return demoWrite(path, method, body);
   const headers = body ? { 'Content-Type': 'application/json' } : {};
   if (background) headers['x-background'] = '1'; // auto refresh: does not keep an idle session alive
   const res = await fetch(`/api/admin${path}`, {
@@ -96,12 +120,13 @@ setInterval(async () => {
 
 async function load(background = false) {
   const [list, st] = await Promise.all([api('/leads', 'GET', undefined, background), api('/status', 'GET', undefined, background)]);
-  leads = list.leads;
+  if (st.sample) sample ||= list.leads;
+  leads = st.sample ? sample : list.leads;
   status = st;
   $('#login').hidden = true;
   $('#app').hidden = false;
   $('#demo').hidden = !st.demo;
-  $('#demo').textContent = st.sample ? 'डेमो · नमूना डेटा (बदलाव सेव नहीं होते)' : 'DEMO · लोकल डेटा';
+  $('#demo').textContent = st.sample ? 'डेमो · नमूना डेटा (बदलाव रीलोड पर हट जाते हैं)' : 'DEMO · लोकल डेटा';
   const badge = $('#sheetbadge');
   badge.hidden = false;
   badge.textContent = st.integrations.sheet ? 'Google Sheet: चालू' : 'Google Sheet: बंद';
@@ -153,19 +178,31 @@ function render() {
     first.append(name);
     const st = el('td');
     st.append(el('span', statusFor(l.type)[l.status] || STATUS[l.status], `chip ${l.status}`));
+    if (stage(l.details?.loan)) st.append(el('span', stage(l.details.loan), 'stage'));
     const sheet = el('td');
     const s = l.sync?.sheet || 'off';
     sheet.append(el('span', SYNC[s] || s, `sync ${s}`));
+    const acts = el('td');
+    const box = el('div', null, 'rowacts');
+    const edit = el('button', 'बदलें', 'ghost');
+    edit.onclick = () => openForm(l);
+    box.append(edit);
+    if (user?.role === 'admin') {
+      const del = el('button', 'हटाएँ', 'ghost danger');
+      del.onclick = () => removeLead(l);
+      box.append(del);
+    }
+    acts.append(box);
     tr.append(
       el('td', date(l.created_at)), el('td', ref(l), 'mono'), first, el('td', l.phone),
-      el('td', [l.city, l.state].filter(Boolean).join(', ')), el('td', l.type === 'job' ? 'नौकरी' : 'लोन'), el('td', extra(l)), st, sheet,
+      el('td', [l.city, l.state].filter(Boolean).join(', ')), el('td', l.type === 'job' ? 'नौकरी' : 'लोन'), el('td', extra(l)), st, sheet, acts,
     );
     return tr;
   });
   if (!rows.length) {
     const tr = el('tr');
     const td = el('td', leads.length ? 'इस फ़िल्टर में कोई लीड नहीं।' : 'अभी कोई लीड नहीं आई है। वेबसाइट का फ़ॉर्म भरते ही यहाँ दिखेगी।', 'empty');
-    td.colSpan = 9;
+    td.colSpan = 10;
     tr.append(td);
     rows.push(tr);
   }
@@ -204,6 +241,117 @@ function syncBox(lead) {
   box.append(ul, retry);
 }
 
+// Loan money steps: what is recorded so far, then the next action (admin only).
+function loanBox(lead) {
+  const box = $('#dloan');
+  box.hidden = lead.type !== 'loan';
+  if (box.hidden) return;
+  const loan = lead.details?.loan || {};
+  box.replaceChildren(el('b', `लोन प्रक्रिया: ${stage(loan) || 'आवेदन शुल्क जाँच बाकी'}`));
+  const rows = [
+    loan.app_fee && ['आवेदन शुल्क', `${rupees(APP_FEE)} · UTR ${loan.app_fee.utr}`],
+    loan.approved && ['स्वीकृत राशि', rupees(loan.approved.amount)],
+    loan.approved && ['प्रोसेसिंग फीस', `${rupees(loan.approved.fee)} + GST ${rupees(loan.approved.gst)} = ${rupees(loan.approved.total)}`],
+    loan.proc_fee && ['फीस मिली', `UTR ${loan.proc_fee.utr}`],
+    loan.cancelled && ['रद्द का कारण', [REASONS[loan.cancelled.reason], loan.cancelled.note].filter(Boolean).join(' · ')],
+    loan.cancelled && ['रिफंड', rupees(loan.cancelled.refund)],
+    loan.refunded && ['रिफंड भेजा', `UTR ${loan.refunded.utr}`],
+  ].filter(Boolean);
+  const dl = el('dl');
+  dl.append(...rows.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
+  box.append(dl);
+
+  const admin = user?.role === 'admin';
+  if (!admin) box.append(el('p', 'पैसे से जुड़े कदम सिर्फ़ एडमिन कर सकता है।', 'help'));
+
+  const send = async (body) => {
+    try {
+      const r = await api(`/leads/${lead.id}/loan`, 'POST', body);
+      Object.assign(lead, r.lead);
+      open(lead);
+      render();
+      toast('दर्ज हो गया।');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  const field = (form, label, input) => {
+    const wrap = el('label', label);
+    wrap.append(input);
+    form.append(wrap);
+    return input;
+  };
+  const input = (attrs) => Object.assign(el('input'), attrs);
+  const step = (title, build) => {
+    const form = el('form');
+    const read = build(form);
+    form.append(el('button', title));
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      send(read());
+    };
+    box.append(form);
+  };
+  const utrStep = (title, action, value = '') =>
+    step(title, (form) => {
+      const utr = field(form, 'UTR / ट्रांज़ैक्शन नंबर', input({ required: true, maxLength: 30, value }));
+      return () => ({ action, utr: utr.value });
+    });
+
+  if (admin && !loan.cancelled) {
+    if (!loan.app_fee) utrStep(`आवेदन शुल्क ${rupees(APP_FEE)} मिल गया`, 'app_fee', /UPI UTR: (\w+)/.exec(lead.details?.message || '')?.[1] || '');
+    else if (!loan.approved) {
+      step('लोन स्वीकृत करें', (form) => {
+        const asked = Number(String(lead.amount_range || '').replace(/[₹,]/g, '')) || '';
+        const amount = field(form, 'स्वीकृत राशि (₹)', input({ type: 'number', required: true, min: MIN_LOAN, max: MAX_LOAN, value: asked }));
+        const sum = el('p', '', 'help');
+        const show = () => {
+          const f = fees(Number(amount.value) || 0);
+          sum.textContent = `प्रोसेसिंग फीस ${rupees(f.fee)} + GST ${rupees(f.gst)} = ${rupees(f.total)}`;
+        };
+        amount.oninput = show;
+        show();
+        form.append(sum);
+        return () => ({ action: 'approve', amount: amount.value });
+      });
+    } else if (!loan.proc_fee) utrStep(`प्रोसेसिंग फीस ${rupees(loan.approved.total)} मिल गई`, 'proc_fee');
+
+    const toggle = el('button', 'लोन रद्द करें', 'ghost');
+    toggle.type = 'button';
+    toggle.onclick = () => {
+      toggle.remove();
+      step('रद्द पक्का करें', (form) => {
+        const reason = field(form, 'कारण', el('select'));
+        reason.append(...Object.entries(REASONS).map(([v, label]) => new Option(label, v)));
+        const note = field(form, 'टिप्पणी', input({ maxLength: 300 }));
+        const refund = field(form, 'रिफंड राशि (₹)', input({ type: 'number', min: 0 }));
+        const show = () => {
+          const rule = refundRule(loan, reason.value);
+          refund.readOnly = rule.fixed !== undefined;
+          refund.value = rule.fixed ?? 0;
+          refund.max = rule.fixed ?? rule.max;
+        };
+        reason.onchange = show;
+        show();
+        return () => ({ action: 'cancel', reason: reason.value, note: note.value, refund: refund.value });
+      });
+    };
+    box.append(toggle);
+  } else if (admin && loan.cancelled?.refund && !loan.refunded) utrStep(`रिफंड ${rupees(loan.cancelled.refund)} भेज दिया`, 'refunded');
+
+  if (loan.log?.length) {
+    const ul = el('ul', null, 'log');
+    ul.append(...loan.log.map((x) => el('li', `${date(x.at)} · ${x.by} · ${x.text}`)));
+    box.append(ul);
+  }
+  if (admin && loan.stack?.length) {
+    const undo = el('button', 'पिछला कदम वापस लें', 'ghost');
+    undo.type = 'button';
+    undo.onclick = () => confirm('आख़िरी कदम वापस लेना है?') && send({ action: 'undo' });
+    box.append(undo);
+  }
+}
+
 function open(lead) {
   current = lead;
   $('#dname').textContent = lead.name;
@@ -216,20 +364,21 @@ function open(lead) {
     ['स्रोत', lead.source === 'admin' ? 'एडमिन' : 'वेबसाइट'], ['प्राप्त', date(lead.created_at)],
   ].filter(([, v]) => v);
   $('#dinfo').replaceChildren(...info.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
+  loanBox(lead);
   syncBox(lead);
   $('#dstatus').replaceChildren(...Object.entries(statusFor(lead.type)).map(([v, label]) => new Option(label, v)));
   $('#dstatus').value = lead.status;
   $('#dnotes').value = lead.notes || '';
-  $('#detail').showModal();
+  if (!$('#detail').open) $('#detail').showModal();
 }
 
 // ---------- export ----------
-const HEAD = ['तारीख', 'क्रमांक', 'प्रकार', 'नाम', 'मोबाइल', 'ईमेल', 'शहर', 'राज्य', 'लोन राशि', 'उद्देश्य', 'पद', 'अनुभव', 'संदेश', 'स्टेटस', 'नोट्स', 'स्रोत', 'Sheet'];
+const HEAD = ['तारीख', 'क्रमांक', 'प्रकार', 'नाम', 'मोबाइल', 'ईमेल', 'शहर', 'राज्य', 'लोन राशि', 'उद्देश्य', 'पद', 'अनुभव', 'संदेश', 'स्टेटस', 'नोट्स', 'स्रोत', 'Sheet', 'लोन चरण', 'स्वीकृत राशि', 'फीस + GST', 'रिफंड'];
 const exportRows = () =>
   filtered().map((l) => [
     new Date(l.created_at).toLocaleString('en-IN'), ref(l), l.type === 'job' ? 'नौकरी' : 'लोन', l.name, l.phone, l.email, l.city, l.state,
     l.amount_range, l.details?.purpose, l.details?.role, l.details?.experience, l.details?.message, statusFor(l.type)[l.status] || STATUS[l.status], l.notes,
-    l.source, SYNC[l.sync?.sheet] || '',
+    l.source, SYNC[l.sync?.sheet] || '', stage(l.details?.loan), l.details?.loan?.approved?.amount, l.details?.loan?.approved?.total, l.details?.loan?.cancelled?.refund,
   ]);
 function download(blob, ext) {
   const url = URL.createObjectURL(blob);
@@ -395,31 +544,57 @@ $('#save').onclick = async () => {
   }
 };
 
-$('#delete').onclick = async () => {
-  if (!confirm(`${current.name} की लीड हमेशा के लिए हटानी है? यह वापस नहीं आएगी।`)) return;
+async function removeLead(lead) {
+  if (!confirm(`${lead.name} की लीड हमेशा के लिए हटानी है? यह वापस नहीं आएगी।`)) return;
   try {
-    await api(`/leads/${current.id}`, 'DELETE');
+    await api(`/leads/${lead.id}`, 'DELETE');
     $('#detail').close();
     await load();
     toast('लीड हटा दी गई।');
   } catch (error) {
     toast(error.message, true);
   }
-};
+}
+$('#delete').onclick = () => removeLead(current);
 
-$('#add').onclick = () => {
-  $('#addform').reset();
+// One form for a new lead and for editing a saved one.
+let editing = null;
+function openForm(lead = null) {
+  editing = lead;
+  const form = $('#addform');
+  form.reset();
   $('#addform .err').textContent = '';
+  $('#addtitle').textContent = lead ? 'लीड बदलें' : 'नई लीड जोड़ें';
+  form.querySelectorAll('.editonly').forEach((f) => (f.hidden = !lead));
+  $('#messagefield').hidden = Boolean(lead);
+  $('#amountfield').hidden = lead?.type === 'job';
+  $('#extralabel').textContent = lead?.type === 'job' ? 'पद' : 'उद्देश्य';
+  const amount = form.elements.amount_range;
+  amount.querySelectorAll('[data-saved]').forEach((o) => o.remove());
+  if (lead) {
+    for (const k of ['name', 'phone', 'email', 'city', 'state']) form.elements[k].value = lead[k] || '';
+    form.elements.extra.value = (lead.type === 'job' ? lead.details?.role : lead.details?.purpose) || '';
+    const saved = lead.amount_range || '';
+    if (saved && ![...amount.options].some((o) => o.value === saved)) {
+      const option = new Option(saved, saved);
+      option.dataset.saved = '1';
+      amount.add(option);
+    }
+    amount.value = saved;
+  }
   $('#adder').showModal();
-};
+}
+$('#add').onclick = () => openForm();
 $('#cancel').onclick = () => $('#adder').close();
 $('#addform').onsubmit = async (e) => {
   e.preventDefault();
+  const { email, state, extra: value, message, ...fields } = Object.fromEntries(new FormData(e.target));
   try {
-    await api('/leads', 'POST', { type: 'loan', ...Object.fromEntries(new FormData(e.target)) });
+    if (editing) await api(`/leads/${editing.id}`, 'PATCH', { ...fields, email, state, extra: value });
+    else await api('/leads', 'POST', { type: 'loan', ...fields, message });
     $('#adder').close();
     await load();
-    toast('लीड जुड़ गई।');
+    toast(editing ? 'बदलाव सेव हो गए।' : 'लीड जुड़ गई।');
   } catch (error) {
     $('#addform .err').textContent = error.message;
   }
