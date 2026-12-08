@@ -1,0 +1,9 @@
+.env
+.dev.vars
+data/
+node_modules/
+.vercel/
+dist/
+agency/
+banners/
+IMAGE_PROMPTS.md

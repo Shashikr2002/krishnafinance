@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>एडमिन पैनल | SKFS</title>
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="stylesheet" href="/admin/admin.css">
+<script src="/admin/admin.js" type="module"></script>
+</head>
+<body>
+<form id="login" class="login" hidden>
+  <img src="/img/logo-400.webp" alt="Shri Krishna Financial Service" width="400" height="199">
+  <h1>एडमिन लॉगिन</h1>
+  <div id="pwbox">
+    <label for="password">पासवर्ड</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <button type="submit">लॉगिन करें</button>
+  </div>
+  <div id="demobox" hidden>
+    <p class="or" id="demo-or">या</p>
+    <button type="button" id="demologin" class="demo-btn">डेमो देखें (बिना पासवर्ड)</button>
+    <p class="hint">डेमो में सिर्फ़ नमूना डेटा दिखता है। असली लीड पासवर्ड से ही दिखती हैं।</p>
+  </div>
+  <p class="err" role="alert"></p>
+</form>
+
+<div id="app" hidden>
+  <aside>
+    <strong><img src="/img/logo-400.webp" alt="" width="400" height="199"><span>एडमिन पैनल</span></strong>
+    <button data-view="all" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/></svg>सभी लीड</button>
+    <button data-view="loan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V10l7-6 7 6v11"/></svg>लोन पूछताछ</button>
+    <button data-view="job"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>नौकरी आवेदन</button>
+    <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>सेटिंग्स / Google Sheet</button>
+    <button id="logout" class="out">लॉगआउट</button>
+  </aside>
+
+  <main>
+    <header>
+      <h1 id="title">सभी लीड</h1>
+      <span id="demo" class="demo" hidden>DEMO · लोकल डेटा</span>
+      <span id="sheetbadge" class="sheetbadge" hidden></span>
+    </header>
+
+    <section id="leadsview">
+      <section id="kpis" class="kpis"></section>
+      <div class="tools">
+        <input id="search" type="search" placeholder="नाम, मोबाइल, शहर या क्रमांक से खोजें" aria-label="खोजें">
+        <select id="status" aria-label="स्टेटस"><option value="">सभी स्टेटस</option></select>
+        <select id="range" aria-label="तारीख">
+          <option value="">सभी तारीख</option><option value="1">आज</option><option value="7">पिछले 7 दिन</option><option value="30">पिछले 30 दिन</option>
+        </select>
+        <span class="grow"></span>
+        <button id="refresh" class="ghost">रीफ़्रेश</button>
+        <button id="xlsx" class="ghost">Excel (.xlsx)</button>
+        <button id="csv" class="ghost">CSV</button>
+        <button id="add">+ नई लीड</button>
+      </div>
+      <p id="note" role="status"></p>
+      <div class="table"><table>
+        <thead><tr><th>तारीख</th><th>क्रमांक</th><th>नाम</th><th>मोबाइल</th><th>शहर / राज्य</th><th>प्रकार</th><th>राशि / पद</th><th>स्टेटस</th><th>Sheet</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <div class="pager"><button id="prev" class="ghost">पिछला</button><span id="page"></span><button id="next" class="ghost">अगला</button></div>
+    </section>
+
+    <section id="settingsview" hidden>
+      <div class="panel">
+        <h2>Google Sheet से जोड़ें</h2>
+        <p class="help">हर नई पूछताछ एडमिन पैनल में आते ही इस Sheet में भी अपने आप जुड़ जाएगी। Apps Script की ज़रूरत नहीं।</p>
+        <ol class="howto">
+          <li>Google Sheets में नई Sheet बनाएँ (जैसे “SKFS Leads”)।</li>
+          <li>Sheet में <b>Share</b> दबाएँ और नीचे वाले ईमेल को <b>Editor</b> बनाएँ:
+            <div class="copyrow"><code id="saemail">—</code><button type="button" class="ghost" id="copysa">कॉपी</button></div>
+            <p id="nosa" class="warn" hidden>Google service account अभी सर्वर पर सेट नहीं है। डेवलपर से GOOGLE_SA_EMAIL और GOOGLE_SA_PRIVATE_KEY सेट करवाएँ (docs/INTEGRATIONS.md)।</p>
+          </li>
+          <li>Sheet का लिंक (ब्राउज़र के ऊपर वाला पता) नीचे डालकर <b>सेव करें</b>, फिर <b>कनेक्शन जाँचें</b>।</li>
+        </ol>
+        <form id="sheetform">
+          <label for="sheeturl">Google Sheet का लिंक</label>
+          <input id="sheeturl" type="url" placeholder="https://docs.google.com/spreadsheets/d/…/edit" maxlength="300">
+          <p id="envsheet" class="help" hidden>सर्वर पर GOOGLE_SHEET_URL भी सेट है; यहाँ सेव किया लिंक पहले माना जाएगा।</p>
+          <div class="actions left"><button type="submit">सेव करें</button><button type="button" class="ghost" id="testsheet">कनेक्शन जाँचें</button></div>
+          <p id="sheetmsg" role="status"></p>
+        </form>
+        <details class="alt">
+          <summary>दूसरा तरीका: बिना किसी सेटअप के Sheet में लाइव डेटा (IMPORTDATA)</summary>
+          <p>सर्वर पर <code>SHEET_FEED_KEY</code> (कम से कम 24 अक्षर) सेट होने पर किसी भी Google Sheet के सेल A1 में ये फ़ॉर्मूला डालें:</p>
+          <code class="block">=IMPORTDATA("https://www.skfscorporate.com/api/sheet-feed.csv?key=आपकी_KEY")</code>
+          <p>Google इसे लगभग हर घंटे अपने आप ताज़ा करता है। यह लिंक किसी से साझा न करें। स्थिति: <b id="feedstate">—</b></p>
+        </details>
+      </div>
+      <div class="panel">
+        <h2>बाकी इंटीग्रेशन</h2>
+        <p class="help">ये क्लाइंट के अकाउंट मिलने तक बंद हैं। चालू करने का तरीका: docs/INTEGRATIONS.md</p>
+        <ul id="integrations" class="intg"></ul>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="detail" aria-labelledby="dname">
+  <form method="dialog" class="x"><button class="ghost" aria-label="बंद करें">✕</button></form>
+  <h2 id="dname"></h2>
+  <p class="contact"><a id="dcall">कॉल करें</a> <a id="dwa" target="_blank" rel="noopener">WhatsApp</a></p>
+  <dl id="dinfo"></dl>
+  <div id="dsync" class="dsync"></div>
+  <label for="dstatus">स्टेटस</label>
+  <select id="dstatus"></select>
+  <label for="dnotes">नोट्स</label>
+  <textarea id="dnotes" rows="4" maxlength="2000" placeholder="जैसे: 12 दिसंबर को दोबारा कॉल करना है"></textarea>
+  <div class="actions"><button id="delete" class="danger">हटाएँ</button><button id="save">सेव करें</button></div>
+</dialog>
+
+<dialog id="adder" aria-labelledby="addtitle">
+  <form id="addform">
+    <h2 id="addtitle">नई लीड जोड़ें</h2>
+    <label>नाम *<input name="name" required maxlength="80"></label>
+    <label>मोबाइल *<input name="phone" required maxlength="14" inputmode="numeric"></label>
+    <label>शहर<input name="city" maxlength="60"></label>
+    <label>लोन राशि<select name="amount_range"><option value="">—</option><option>₹3 – 5 लाख</option><option>₹5 – 10 लाख</option><option>₹10 – 25 लाख</option><option>₹25 – 50 लाख</option><option>अभी तय नहीं</option></select></label>
+    <label>संदेश / नोट<input name="message" maxlength="500"></label>
+    <p class="err" role="alert"></p>
+    <div class="actions"><button type="button" class="ghost" id="cancel">रद्द करें</button><button type="submit">सेव करें</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
