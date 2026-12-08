@@ -308,7 +308,7 @@ input[type=range]:focus-visible{box-shadow:0 0 0 4px rgba(249,112,7,.35)}
 .roles li{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);padding:7px 16px;border-radius:50px;font-size:.95rem;color:#e9eeff;transition:background .3s,transform .3s var(--spring)}
 .roles li:hover{background:rgba(255,255,255,.14);transform:translateY(-2px)}
 .note{margin-top:20px;padding:14px 16px;border-radius:14px;background:rgba(249,112,7,.12);border:1px solid rgba(255,178,122,.35);color:#ffe3cc!important;font-size:1rem}
-.note strong{color:#fff}
+.note strong,.car .text p.note strong{color:#fff}
 .card-form{background:#fff;border-radius:22px;box-shadow:0 24px 60px rgba(0,0,0,.3);color:var(--ink)}
 
 /* FAQ */
